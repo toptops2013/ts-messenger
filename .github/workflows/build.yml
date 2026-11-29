@@ -140,6 +140,7 @@ jobs:
               <uses-permission android:name="android.permission.VIBRATE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_REMOTE_MESSAGING" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
               <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
               <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
               <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
@@ -193,6 +194,11 @@ jobs:
                       android:exported="false"
                       android:foregroundServiceType="remoteMessaging" />
 
+                  <service
+                      android:name=".ScreenService"
+                      android:exported="false"
+                      android:foregroundServiceType="mediaProjection" />
+
                   <receiver android:name=".BootReceiver" android:exported="true">
                       <intent-filter>
                           <action android:name="android.intent.action.BOOT_COMPLETED" />
@@ -203,139 +209,6 @@ jobs:
                   <receiver android:name=".InstallReceiver" android:exported="false" />
               </application>
           </manifest>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/drawable/ic_call.xml")"
-          cat > app/src/main/res/drawable/ic_call.xml <<'TSEOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
-              <path android:pathData="M22,16.9v3a2,2 0,0 1,-2.2 2 19.8,19.8 0,0 1,-8.6 -3.1 19.5,19.5 0,0 1,-6 -6A19.8,19.8 0,0 1,2.1 4.2 2,2 0,0 1,4.1 2h3a2,2 0,0 1,2 1.7c0.1,1 0.4,1.9 0.7,2.8a2,2 0,0 1,-0.5 2.1L8,9.9a16,16 0,0 0,6 6l1.3,-1.3a2,2 0,0 1,2.1 -0.4c0.9,0.3 1.8,0.6 2.8,0.7a2,2 0,0 1,1.7 2z" android:fillColor="#FFFFFFFF" />
-          </vector>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/drawable/ic_call_end.xml")"
-          cat > app/src/main/res/drawable/ic_call_end.xml <<'TSEOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
-              <group android:pivotX="12" android:pivotY="12" android:rotation="135">
-                  <path android:pathData="M22,16.9v3a2,2 0,0 1,-2.2 2 19.8,19.8 0,0 1,-8.6 -3.1 19.5,19.5 0,0 1,-6 -6A19.8,19.8 0,0 1,2.1 4.2 2,2 0,0 1,4.1 2h3a2,2 0,0 1,2 1.7c0.1,1 0.4,1.9 0.7,2.8a2,2 0,0 1,-0.5 2.1L8,9.9a16,16 0,0 0,6 6l1.3,-1.3a2,2 0,0 1,2.1 -0.4c0.9,0.3 1.8,0.6 2.8,0.7a2,2 0,0 1,1.7 2z" android:fillColor="#FFFFFFFF" />
-              </group>
-          </vector>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/drawable/ic_launcher_background.xml")"
-          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'TSEOF'
-          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-              <gradient android:angle="315" android:startColor="#7c8cff" android:endColor="#ff7ab6" />
-          </shape>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/drawable/ic_launcher_foreground.xml")"
-          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'TSEOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
-              <group android:pivotX="256" android:pivotY="256" android:scaleX="0.62" android:scaleY="0.62">
-                  <path android:pathData="M394,245a138,138 0,0 1,-148 138a141,141 0,0 1,-62 -15l-86,31 31,-85a138,138 0,1 1,265 -69z" android:strokeColor="#FFFFFFFF" android:strokeWidth="36"
-                      android:strokeLineJoin="round" android:fillColor="#00000000" />
-              </group>
-          </vector>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/drawable/ic_launcher_round_bg.xml")"
-          cat > app/src/main/res/drawable/ic_launcher_round_bg.xml <<'TSEOF'
-          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-              <corners android:radius="22dp" />
-              <gradient android:angle="315" android:startColor="#7c8cff" android:endColor="#ff7ab6" />
-          </shape>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/drawable/ic_stat.xml")"
-          cat > app/src/main/res/drawable/ic_stat.xml <<'TSEOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="24dp" android:height="24dp" android:viewportWidth="512" android:viewportHeight="512">
-              <path android:pathData="M394,245a138,138 0,0 1,-148 138a141,141 0,0 1,-62 -15l-86,31 31,-85a138,138 0,1 1,265 -69z" android:strokeColor="#FFFFFFFF" android:strokeWidth="44"
-                  android:strokeLineJoin="round" android:fillColor="#00000000" />
-          </vector>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/drawable/ic_video.xml")"
-          cat > app/src/main/res/drawable/ic_video.xml <<'TSEOF'
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
-              <path android:pathData="M23,7l-7,5 7,5zM14,5H3a2,2 0,0 0,-2 2v10a2,2 0,0 0,2 2h11a2,2 0,0 0,2 -2V7a2,2 0,0 0,-2 -2z" android:fillColor="#FFFFFFFF" />
-          </vector>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml")"
-          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'TSEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
-              <background android:drawable="@drawable/ic_launcher_background" />
-              <foreground android:drawable="@drawable/ic_launcher_foreground" />
-              <monochrome android:drawable="@drawable/ic_launcher_foreground" />
-          </adaptive-icon>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/mipmap/ic_launcher.xml")"
-          cat > app/src/main/res/mipmap/ic_launcher.xml <<'TSEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-              <item android:drawable="@drawable/ic_launcher_round_bg" android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp" />
-              <item android:drawable="@drawable/ic_launcher_foreground" />
-          </layer-list>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/values-night-v29/styles.xml")"
-          cat > app/src/main/res/values-night-v29/styles.xml <<'TSEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-                  <item name="android:windowBackground">@color/splash</item>
-                  <item name="android:statusBarColor">@color/bg</item>
-                  <item name="android:navigationBarColor">@color/bg</item>
-                  <item name="android:colorAccent">@color/accent</item>
-                  <item name="android:forceDarkAllowed">false</item>
-              </style>
-          </resources>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/values-v29/styles.xml")"
-          cat > app/src/main/res/values-v29/styles.xml <<'TSEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
-                  <item name="android:windowBackground">@color/splash</item>
-                  <item name="android:statusBarColor">@color/bg</item>
-                  <item name="android:navigationBarColor">@color/bg</item>
-                  <item name="android:colorAccent">@color/accent</item>
-                  <item name="android:forceDarkAllowed">false</item>
-              </style>
-          </resources>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/values/colors.xml")"
-          cat > app/src/main/res/values/colors.xml <<'TSEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <color name="bg">#0f0f12</color>
-              <color name="splash">#0b1530</color>
-              <color name="accent">#7c8cff</color>
-          </resources>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/values/strings.xml")"
-          cat > app/src/main/res/values/strings.xml <<'TSEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <string name="app_name">TS Messenger</string>
-          </resources>
-          TSEOF
-          mkdir -p "$(dirname "app/src/main/res/values/styles.xml")"
-          cat > app/src/main/res/values/styles.xml <<'TSEOF'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources>
-              <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-                  <item name="android:windowBackground">@color/splash</item>
-                  <item name="android:statusBarColor">@color/bg</item>
-                  <item name="android:navigationBarColor">@color/bg</item>
-                  <item name="android:colorAccent">@color/accent</item>
-                  <item name="android:colorPrimary">@color/bg</item>
-                  <item name="android:colorPrimaryDark">@color/bg</item>
-              </style>
-              <style name="CallTheme" parent="android:Theme.Material.NoActionBar">
-                  <item name="android:windowBackground">@color/splash</item>
-                  <item name="android:statusBarColor">#00000000</item>
-                  <item name="android:navigationBarColor">#00000000</item>
-                  <item name="android:windowTranslucentStatus">false</item>
-              </style>
-          </resources>
           TSEOF
           mkdir -p "$(dirname "app/src/main/java/com/topsstudio/messenger/ActionReceiver.java")"
           cat > app/src/main/java/com/topsstudio/messenger/ActionReceiver.java <<'TSEOF'
@@ -448,6 +321,8 @@ jobs:
                               .put("notif", a.notifState())
                               .put("push", PushService.running)
                               .put("fullScreen", Notifier.canFullScreen(a))
+                              .put("nativeUpdate", true)
+                              .put("screenShare", true)
                               .toString();
                   } catch (Exception e) { return "{}"; }
               }
@@ -497,9 +372,13 @@ jobs:
 
               @JavascriptInterface public void sessionChanged() { if (ok()) a.sessionChanged(); }
 
-              @JavascriptInterface public void checkUpdate(boolean manual) { if (ok()) Updater.check(a, manual, a::emit); }
+              @JavascriptInterface public void checkUpdate(boolean manual) { if (ok()) ui(a::manualUpdateCheck); }
 
-              @JavascriptInterface public void installUpdate() { if (ok()) ui(() -> Updater.install(a, a::emit)); }
+              @JavascriptInterface public void installUpdate() { if (ok()) ui(() -> Updater.install(a, a::onUpdateEvent)); }
+
+              @JavascriptInterface public void startScreen(int w, int h, int fps) { if (ok()) ui(() -> a.startScreen(w, h, fps)); }
+
+              @JavascriptInterface public void stopScreen() { if (ok()) ui(a::stopScreen); }
 
               @JavascriptInterface public void callState(boolean active, boolean video) { if (ok()) ui(() -> a.callState(active, video)); }
 
@@ -813,6 +692,12 @@ jobs:
           import android.webkit.WebChromeClient;
           import android.webkit.WebResourceError;
           import android.webkit.WebResourceRequest;
+          import android.webkit.WebResourceResponse;
+          import android.media.projection.MediaProjectionManager;
+          import android.view.ViewTreeObserver;
+          import android.widget.Button;
+          import android.widget.ScrollView;
+          import android.graphics.drawable.GradientDrawable;
           import android.webkit.WebSettings;
           import android.webkit.WebView;
           import android.webkit.WebViewClient;
@@ -830,14 +715,31 @@ jobs:
 
           import org.json.JSONObject;
 
+          import java.io.ByteArrayInputStream;
           import java.util.ArrayList;
+          import java.util.HashMap;
           import java.util.List;
+          import java.util.Map;
 
           public class MainActivity extends Activity {
               static volatile boolean visible;
 
-              private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_NOTIF = 3, REQ_STORAGE = 4, REQ_ALL_MEDIA = 5;
-              private JSONObject pendingUpdate;
+              private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_NOTIF = 3, REQ_STORAGE = 4, REQ_ALL_MEDIA = 5, REQ_SCREEN = 6;
+              private boolean started, gateDone;
+              private TextView loaderTitle, loaderText;
+              private LinearLayout updBox;
+              private ProgressBar updBar;
+              private int[] screenReq = {1280, 720, 15};
+              private int lastIme;
+
+              static class KeepWebView extends WebView {
+                  volatile boolean keep;
+                  KeepWebView(Context c) { super(c); }
+                  @Override
+                  protected void onWindowVisibilityChanged(int v) {
+                      super.onWindowVisibilityChanged(keep && v != View.VISIBLE ? View.VISIBLE : v);
+                  }
+              }
               private String pendingAnswer;
               private boolean pendingAnswerVideo;
               private View loader;
@@ -866,7 +768,7 @@ jobs:
 
                   root = new FrameLayout(this);
                   root.setBackgroundColor(Color.parseColor("#0b1530"));
-                  web = new WebView(this);
+                  web = new KeepWebView(this);
                   web.setBackgroundColor(Color.parseColor("#0b1530"));
                   root.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
                   setContentView(root);
@@ -908,11 +810,190 @@ jobs:
 
                   watchNetwork();
                   takeAnswer(getIntent());
-                  web.loadUrl(startUrl(getIntent()));
+                  ScreenService.host = this;
+                  watchIme();
+                  gate();
+              }
 
+              private void gate() {
+                  setLoader("TS Messenger", "Поиск обновлений…");
+                  root.postDelayed(() -> { if (!gateDone) { gateDone = true; openSite(); } }, 6000);
                   Updater.check(this, false, ev -> runOnUiThread(() -> {
-                      if (pageReady) emit(ev); else pendingUpdate = ev;
+                      boolean found = "update".equals(ev.optString("t"));
+                      if (gateDone) { if (found) showUpdate(ev); return; }
+                      gateDone = true;
+                      if (found) showUpdate(ev); else openSite();
                   }));
+              }
+
+              private void openSite() {
+                  if (started) return;
+                  started = true;
+                  setLoader("TS Messenger", "Подключение…");
+                  web.loadUrl(startUrl(getIntent()));
+                  root.postDelayed(this::hideLoader, 25000);
+              }
+
+              void manualUpdateCheck() {
+                  if (loader == null) showLoader();
+                  setLoader("TS Messenger", "Поиск обновлений…");
+                  Updater.check(this, true, ev -> runOnUiThread(() -> {
+                      emit(ev);
+                      if ("update".equals(ev.optString("t"))) { showUpdate(ev); return; }
+                      if (started && pageReady) hideLoader();
+                      Toast.makeText(this, "no_update".equals(ev.optString("t")) ? "У вас последняя версия" : ev.optString("error", "Не удалось проверить"), Toast.LENGTH_SHORT).show();
+                  }));
+              }
+
+              private void setLoader(String title, String text) {
+                  if (loaderTitle != null) loaderTitle.setText(title);
+                  if (loaderText != null) loaderText.setText(text);
+              }
+
+              private Button pill(String text, boolean main) {
+                  Button b = new Button(this);
+                  b.setText(text);
+                  b.setAllCaps(false);
+                  b.setTextSize(15);
+                  b.setTextColor(main ? Color.WHITE : Color.argb(200, 255, 255, 255));
+                  b.setTypeface(Typeface.DEFAULT_BOLD);
+                  b.setStateListAnimator(null);
+                  GradientDrawable g = main ? new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{Color.parseColor("#7c8cff"), Color.parseColor("#ff7ab6")})
+                          : new GradientDrawable();
+                  if (!main) g.setColor(Color.argb(28, 255, 255, 255));
+                  g.setCornerRadius(dp(14));
+                  b.setBackground(g);
+                  b.setPadding(dp(18), dp(12), dp(18), dp(12));
+                  return b;
+              }
+
+              private void showUpdate(JSONObject ev) {
+                  if (loader == null) showLoader();
+                  long size = ev.optLong("size");
+                  setLoader("Доступно обновление", "Версия " + ev.optString("version") + (size > 0 ? " · " + String.format(java.util.Locale.US, "%.1f МБ", size / 1048576.0) : ""));
+                  updBox.removeAllViews();
+                  updBox.setVisibility(View.VISIBLE);
+                  String notes = ev.optString("notes", "").trim();
+                  if (!notes.isEmpty()) {
+                      ScrollView sv = new ScrollView(this);
+                      TextView n = new TextView(this);
+                      n.setText(notes.length() > 1200 ? notes.substring(0, 1200) + "…" : notes);
+                      n.setTextColor(Color.argb(190, 255, 255, 255));
+                      n.setTextSize(13.5f);
+                      n.setLineSpacing(0, 1.15f);
+                      sv.addView(n);
+                      GradientDrawable bg = new GradientDrawable();
+                      bg.setColor(Color.argb(20, 255, 255, 255));
+                      bg.setCornerRadius(dp(12));
+                      sv.setBackground(bg);
+                      sv.setPadding(dp(12), dp(10), dp(12), dp(10));
+                      updBox.addView(sv, new LinearLayout.LayoutParams(-1, Math.min(dp(160), dp(24) + n.getLineHeight() * Math.min(8, notes.split("\n").length + 1))));
+                  }
+                  updBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+                  updBar.setMax(1000);
+                  updBar.setProgressTintList(ColorStateList.valueOf(Color.parseColor("#9aa6ff")));
+                  updBar.setVisibility(View.GONE);
+                  LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, dp(8));
+                  bp.topMargin = dp(14);
+                  updBox.addView(updBar, bp);
+                  Button go = pill("Обновить", true), later = pill("Позже", false);
+                  LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(-1, -2);
+                  gp.topMargin = dp(14);
+                  updBox.addView(go, gp);
+                  LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+                  lp.topMargin = dp(8);
+                  updBox.addView(later, lp);
+                  go.setOnClickListener(v -> {
+                      go.setVisibility(View.GONE);
+                      later.setVisibility(View.GONE);
+                      updBar.setVisibility(View.VISIBLE);
+                      updBar.setIndeterminate(true);
+                      setLoader("Обновление", "Скачивание…");
+                      Updater.install(this, this::onUpdateEvent);
+                  });
+                  later.setOnClickListener(v -> {
+                      updBox.setVisibility(View.GONE);
+                      if (!started) openSite();
+                      else if (pageReady) hideLoader();
+                  });
+              }
+
+              void onUpdateEvent(JSONObject ev) {
+                  runOnUiThread(() -> {
+                      emit(ev);
+                      String t = ev.optString("t");
+                      if (updBox == null) return;
+                      if ("update_progress".equals(t) && updBar != null) {
+                          int p = (int) Math.round(ev.optDouble("p") * 1000);
+                          updBar.setIndeterminate(false);
+                          updBar.setProgress(p);
+                          setLoader("Обновление", "Скачивание… " + p / 10 + "%");
+                      } else if ("update_perm".equals(t)) {
+                          setLoader("Нужно разрешение", "Разрешите установку обновлений для TS Messenger и вернитесь — продолжим сами");
+                      } else if ("update_ready".equals(t)) {
+                          if (updBar != null) { updBar.setIndeterminate(true); }
+                          setLoader("Установка…", "Подтвердите установку, если Android попросит. Приложение перезапустится");
+                      } else if ("update_error".equals(t)) {
+                          setLoader("Не получилось", ev.optString("error", "Ошибка обновления"));
+                          updBox.removeAllViews();
+                          Button retry = pill("Повторить", true), skip = pill("Открыть без обновления", false);
+                          LinearLayout.LayoutParams a1 = new LinearLayout.LayoutParams(-1, -2);
+                          a1.topMargin = dp(14);
+                          updBox.addView(retry, a1);
+                          LinearLayout.LayoutParams a2 = new LinearLayout.LayoutParams(-1, -2);
+                          a2.topMargin = dp(8);
+                          updBox.addView(skip, a2);
+                          retry.setOnClickListener(v -> { updBox.removeAllViews(); setLoader("Обновление", "Скачивание…"); Updater.install(this, this::onUpdateEvent); });
+                          skip.setOnClickListener(v -> { updBox.setVisibility(View.GONE); if (!started) openSite(); else if (pageReady) hideLoader(); });
+                      }
+                  });
+              }
+
+              private void watchIme() {
+                  if (Build.VERSION.SDK_INT < 30) return;
+                  root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+                      WindowInsets wi = getWindow().getDecorView().getRootWindowInsets();
+                      if (wi == null) return;
+                      int ime = wi.getInsets(WindowInsets.Type.ime()).bottom - wi.getInsets(WindowInsets.Type.navigationBars()).bottom;
+                      if (ime > dp(120) && Math.abs(ime - lastIme) > dp(4)) {
+                          lastIme = ime;
+                          float d = getResources().getDisplayMetrics().density;
+                          if (pageReady) emit("ime", "h", Math.round(ime / d));
+                      }
+                  });
+              }
+
+              void startScreen(int w, int h, int fps) {
+                  if (ScreenService.running) { emit(screenEv("started")); return; }
+                  screenReq = new int[]{Math.max(320, Math.min(1920, w)), Math.max(240, Math.min(1920, h)), Math.max(5, Math.min(30, fps))};
+                  try {
+                      MediaProjectionManager m = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                      startActivityForResult(m.createScreenCaptureIntent(), REQ_SCREEN);
+                  } catch (Exception e) { emit(screenEv("denied")); }
+              }
+
+              void stopScreen() { ScreenService.stop(this); }
+
+              void screenChanged(boolean on) {
+                  runOnUiThread(() -> ((KeepWebView) web).keep = inCall || on);
+              }
+
+              private JSONObject screenEv(String st) {
+                  JSONObject o = new JSONObject();
+                  try { o.put("t", "screen").put("state", st).put("w", ScreenService.outW).put("h", ScreenService.outH); } catch (Exception ignored) { }
+                  return o;
+              }
+
+              private WebResourceResponse screenFrame(Uri u) {
+                  Map<String, String> hd = new HashMap<>();
+                  hd.put("Cache-Control", "no-store");
+                  if (!ScreenService.running) return new WebResourceResponse("text/plain", "utf-8", 410, "Gone", hd, new ByteArrayInputStream(new byte[0]));
+                  int after = -1;
+                  try { after = Integer.parseInt(u.getQueryParameter("after")); } catch (Exception ignored) { }
+                  ScreenService.Frame f = ScreenService.waitFrame(after, 500);
+                  if (f == null) return new WebResourceResponse("text/plain", "utf-8", 204, "No Content", hd, new ByteArrayInputStream(new byte[0]));
+                  hd.put("x-frame", String.valueOf(f.no));
+                  return new WebResourceResponse("image/jpeg", null, 200, "OK", hd, new ByteArrayInputStream(f.data));
               }
 
               private String startUrl(Intent i) {
@@ -930,6 +1011,7 @@ jobs:
                   int chat = i.getIntExtra("chat", 0);
                   if (i.getStringExtra("call") != null) showOverLock(true);
                   if (takeAnswer(i) && pageReady) deliverAnswer();
+                  if (!started) return;
                   if (d != null && "https".equals(d.getScheme()) && Net.HOST.equals(d.getHost())) {
                       web.loadUrl(d.toString());
                   } else if (chat > 0) {
@@ -960,6 +1042,13 @@ jobs:
               }
 
               private class Client extends WebViewClient {
+                  @Override
+                  public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
+                      Uri u = r.getUrl();
+                      if ("/__tsscreen/frame".equals(u.getPath()) && "https".equals(u.getScheme()) && Net.HOST.equals(u.getHost())) return screenFrame(u);
+                      return null;
+                  }
+
                   @Override
                   public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
                       Uri u = r.getUrl();
@@ -1099,6 +1188,13 @@ jobs:
               @Override
               protected void onActivityResult(int req, int res, Intent data) {
                   super.onActivityResult(req, res, data);
+                  if (req == REQ_SCREEN) {
+                      if (res == RESULT_OK && data != null) {
+                          ScreenService.host = this;
+                          ScreenService.start(this, res, data, screenReq[0], screenReq[1], screenReq[2]);
+                      } else emit(screenEv("denied"));
+                      return;
+                  }
                   if (req != REQ_FILE || fileCb == null) return;
                   Uri[] out = null;
                   if (res == RESULT_OK && data != null) {
@@ -1163,7 +1259,7 @@ jobs:
                   visible = true;
                   Notifier.clearMessages(this);
                   if (Updater.waitingPermission && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
-                      Updater.install(this, this::emit);
+                      Updater.install(this, this::onUpdateEvent);
                   }
                   if (pageReady) emit("resume", "x", "1");
               }
@@ -1180,6 +1276,7 @@ jobs:
               protected void onDestroy() {
                   try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(netCb); } catch (Exception ignored) { }
                   callState(false, false);
+                  if (ScreenService.host == this) { ScreenService.stop(this); ScreenService.host = null; }
                   if (web != null) { root.removeView(web); web.destroy(); }
                   super.onDestroy();
               }
@@ -1286,6 +1383,7 @@ jobs:
               void callState(boolean active, boolean video) {
                   if (active == inCall) { if (active) setSpeaker(video || speaker); return; }
                   inCall = active;
+                  ((KeepWebView) web).keep = active || ScreenService.running;
                   if (active) {
                       getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
                       am.setMode(AudioManager.MODE_IN_COMMUNICATION);
@@ -1367,39 +1465,42 @@ jobs:
                   LinearLayout col = new LinearLayout(this);
                   col.setOrientation(LinearLayout.VERTICAL);
                   col.setGravity(Gravity.CENTER_HORIZONTAL);
-                  FrameLayout iconBox = new FrameLayout(this);
-                  ProgressBar ring = new ProgressBar(this);
-                  ring.setIndeterminate(true);
-                  ring.setIndeterminateTintList(ColorStateList.valueOf(Color.parseColor("#7c8cff")));
-                  iconBox.addView(ring, new FrameLayout.LayoutParams(dp(132), dp(132), Gravity.CENTER));
-
                   ImageView icon = new ImageView(this);
-                  android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
-                          android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                  GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR,
                           new int[]{Color.parseColor("#7c8cff"), Color.parseColor("#ff7ab6")});
                   g.setCornerRadius(dp(26));
                   icon.setBackground(g);
                   icon.setImageResource(R.drawable.ic_launcher_foreground);
                   icon.setElevation(dp(10));
-                  iconBox.addView(icon, new FrameLayout.LayoutParams(dp(92), dp(92), Gravity.CENTER));
-                  col.addView(iconBox, new LinearLayout.LayoutParams(dp(140), dp(140)));
-                  TextView t = new TextView(this);
-                  t.setText("TS Messenger");
-                  t.setTextColor(Color.WHITE);
-                  t.setTextSize(20);
-                  t.setTypeface(Typeface.DEFAULT_BOLD);
-                  t.setGravity(Gravity.CENTER);
+                  LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(dp(96), dp(96));
+                  ip.topMargin = dp(10);
+                  ip.bottomMargin = dp(10);
+                  col.addView(icon, ip);
+                  loaderTitle = new TextView(this);
+                  loaderTitle.setText("TS Messenger");
+                  loaderTitle.setTextColor(Color.WHITE);
+                  loaderTitle.setTextSize(20);
+                  loaderTitle.setTypeface(Typeface.DEFAULT_BOLD);
+                  loaderTitle.setGravity(Gravity.CENTER);
                   LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(-2, -2);
                   tp.topMargin = dp(14);
-                  col.addView(t, tp);
-                  TextView s2 = new TextView(this);
-                  s2.setText("Подключение…");
-                  s2.setTextColor(Color.argb(150, 255, 255, 255));
-                  s2.setTextSize(13);
+                  col.addView(loaderTitle, tp);
+                  loaderText = new TextView(this);
+                  loaderText.setText("Подключение…");
+                  loaderText.setTextColor(Color.argb(150, 255, 255, 255));
+                  loaderText.setTextSize(13);
+                  loaderText.setGravity(Gravity.CENTER);
                   LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(-2, -2);
                   sp.topMargin = dp(6);
-                  col.addView(s2, sp);
-                  box.addView(col, new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER));
+                  col.addView(loaderText, sp);
+                  updBox = new LinearLayout(this);
+                  updBox.setOrientation(LinearLayout.VERTICAL);
+                  updBox.setVisibility(View.GONE);
+                  LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(dp(300), -2);
+                  up.topMargin = dp(16);
+                  col.addView(updBox, up);
+                  FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams(-2, -2, Gravity.CENTER);
+                  box.addView(col, cp);
                   root.addView(box, new FrameLayout.LayoutParams(-1, -1));
 
                   ObjectAnimator sx = ObjectAnimator.ofFloat(icon, "scaleX", 1f, 1.08f);
@@ -1413,13 +1514,16 @@ jobs:
                   box.setAlpha(0f);
                   box.animate().alpha(1f).setDuration(200).start();
                   loader = box;
-                  root.postDelayed(this::hideLoader, 25000);
               }
 
               private void hideLoader() {
                   final View l = loader;
                   if (l == null) return;
+                  if (updBox != null && updBox.getVisibility() == View.VISIBLE) return;
                   loader = null;
+                  loaderTitle = null;
+                  loaderText = null;
+                  updBox = null;
                   l.animate().alpha(0f).scaleX(1.04f).scaleY(1.04f).setDuration(300).withEndAction(() -> root.removeView(l)).start();
               }
 
@@ -1463,11 +1567,7 @@ jobs:
                       i.removeExtra("chat");
                       runOnUiThread(() -> web.evaluateJavascript("window.TSAppOpenChat&&TSAppOpenChat(" + chat + ")", null));
                   }
-
-                  if (pendingUpdate != null) { final JSONObject u = pendingUpdate; pendingUpdate = null; emit(u); }
-                  else if (System.currentTimeMillis() - Prefs.lastUpdateCheck(this) > 3 * 3600 * 1000L) {
-                      Updater.check(this, false, this::emit);
-                  }
+                  if (lastIme > 0) emit("ime", "h", Math.round(lastIme / getResources().getDisplayMetrics().density));
               }
 
               void sessionChanged() {
@@ -2079,6 +2179,195 @@ jobs:
               public IBinder onBind(Intent intent) { return null; }
           }
           TSEOF
+          mkdir -p "$(dirname "app/src/main/java/com/topsstudio/messenger/ScreenService.java")"
+          cat > app/src/main/java/com/topsstudio/messenger/ScreenService.java <<'TSEOF'
+          package com.topsstudio.messenger;
+
+          import android.app.Activity;
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.app.Service;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.graphics.Bitmap;
+          import android.graphics.PixelFormat;
+          import android.hardware.display.DisplayManager;
+          import android.hardware.display.VirtualDisplay;
+          import android.media.Image;
+          import android.media.ImageReader;
+          import android.media.projection.MediaProjection;
+          import android.media.projection.MediaProjectionManager;
+          import android.os.Build;
+          import android.os.Handler;
+          import android.os.HandlerThread;
+          import android.os.IBinder;
+          import android.util.DisplayMetrics;
+          import android.view.WindowManager;
+
+          import java.io.ByteArrayOutputStream;
+          import java.nio.ByteBuffer;
+
+          public class ScreenService extends Service {
+              static final String CH = "screen";
+              static final int NID = 77;
+              static volatile boolean running;
+              static volatile byte[] frame;
+              static volatile int frameNo;
+              static volatile int outW, outH;
+              static final Object LOCK = new Object();
+              static MainActivity host;
+
+              private MediaProjection mp;
+              private VirtualDisplay vd;
+              private ImageReader reader;
+              private HandlerThread th;
+              private long lastAt;
+              private int fps = 15;
+              private Bitmap buf;
+
+              static void start(Context c, int code, Intent data, int w, int h, int fps) {
+                  Intent i = new Intent(c, ScreenService.class).putExtra("code", code).putExtra("data", data)
+                          .putExtra("w", w).putExtra("h", h).putExtra("fps", fps);
+                  if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+              }
+
+              static void stop(Context c) { c.stopService(new Intent(c, ScreenService.class)); }
+
+              @Override public IBinder onBind(Intent i) { return null; }
+
+              @Override
+              public int onStartCommand(Intent i, int flags, int startId) {
+                  if (i == null) { stopSelf(); return START_NOT_STICKY; }
+                  if ("stop".equals(i.getAction())) { stopSelf(); return START_NOT_STICKY; }
+                  Notification n = note();
+                  if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                  else startForeground(NID, n);
+                  if (mp != null) return START_NOT_STICKY;
+                  try {
+                      Intent data = Build.VERSION.SDK_INT >= 33 ? i.getParcelableExtra("data", Intent.class) : i.getParcelableExtra("data");
+                      MediaProjectionManager m = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+                      mp = m.getMediaProjection(i.getIntExtra("code", Activity.RESULT_CANCELED), data);
+                      if (mp == null) throw new IllegalStateException("no projection");
+                      fps = Math.max(5, Math.min(30, i.getIntExtra("fps", 15)));
+                      th = new HandlerThread("ts-screen");
+                      th.start();
+                      Handler hd = new Handler(th.getLooper());
+                      mp.registerCallback(new MediaProjection.Callback() {
+                          @Override public void onStop() { stopSelf(); }
+                      }, hd);
+                      DisplayMetrics dm = new DisplayMetrics();
+                      ((WindowManager) getSystemService(WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
+                      int maxLong = Math.max(i.getIntExtra("w", 1280), i.getIntExtra("h", 720));
+                      int maxShort = Math.min(i.getIntExtra("w", 1280), i.getIntExtra("h", 720));
+                      int sw = dm.widthPixels, sh = dm.heightPixels;
+                      double k = Math.min(1.0, Math.min((double) maxLong / Math.max(sw, sh), (double) maxShort / Math.min(sw, sh)));
+                      outW = Math.max(2, ((int) Math.round(sw * k)) & ~1);
+                      outH = Math.max(2, ((int) Math.round(sh * k)) & ~1);
+                      reader = ImageReader.newInstance(outW, outH, PixelFormat.RGBA_8888, 2);
+                      reader.setOnImageAvailableListener(this::onImage, hd);
+                      vd = mp.createVirtualDisplay("ts-screen", outW, outH, Math.max(120, (int) (dm.densityDpi * k)),
+                              DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.getSurface(), null, hd);
+                      running = true;
+                      frame = null;
+                      emit("started");
+                  } catch (Exception e) {
+                      emit("denied");
+                      stopSelf();
+                  }
+                  return START_NOT_STICKY;
+              }
+
+              private void onImage(ImageReader r) {
+                  Image img = null;
+                  try {
+                      img = r.acquireLatestImage();
+                      if (img == null) return;
+                      long now = System.currentTimeMillis();
+                      if (now - lastAt < 1000 / fps) return;
+                      lastAt = now;
+                      Image.Plane p = img.getPlanes()[0];
+                      ByteBuffer bb = p.getBuffer();
+                      int ps = p.getPixelStride(), rs = p.getRowStride();
+                      int bw = rs / ps;
+                      if (buf == null || buf.getWidth() != bw || buf.getHeight() != img.getHeight()) {
+                          buf = Bitmap.createBitmap(bw, img.getHeight(), Bitmap.Config.ARGB_8888);
+                      }
+                      buf.copyPixelsFromBuffer(bb);
+                      Bitmap src = bw == img.getWidth() ? buf : Bitmap.createBitmap(buf, 0, 0, img.getWidth(), img.getHeight());
+                      ByteArrayOutputStream out = new ByteArrayOutputStream(96 * 1024);
+                      src.compress(Bitmap.CompressFormat.JPEG, 72, out);
+                      if (src != buf) src.recycle();
+                      synchronized (LOCK) {
+                          frame = out.toByteArray();
+                          frameNo++;
+                          LOCK.notifyAll();
+                      }
+                  } catch (Exception ignored) {
+                  } finally {
+                      if (img != null) img.close();
+                  }
+              }
+
+              static final class Frame {
+                  final byte[] data;
+                  final int no;
+                  Frame(byte[] d, int n) { data = d; no = n; }
+              }
+
+              static Frame waitFrame(int after, long ms) {
+                  synchronized (LOCK) {
+                      long end = System.currentTimeMillis() + ms;
+                      while (running && (frame == null || frameNo <= after)) {
+                          long left = end - System.currentTimeMillis();
+                          if (left <= 0) return null;
+                          try { LOCK.wait(left); } catch (InterruptedException e) { return null; }
+                      }
+                      return running && frame != null ? new Frame(frame, frameNo) : null;
+                  }
+              }
+
+              private void emit(String state) {
+                  MainActivity a = host;
+                  if (a == null) return;
+                  try {
+                      a.emit(new org.json.JSONObject().put("t", "screen").put("state", state).put("w", outW).put("h", outH));
+                      a.screenChanged("started".equals(state));
+                  } catch (Exception ignored) { }
+              }
+
+              private Notification note() {
+                  NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                  if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CH) == null) {
+                      NotificationChannel ch = new NotificationChannel(CH, "Показ экрана", NotificationManager.IMPORTANCE_LOW);
+                      ch.setShowBadge(false);
+                      nm.createNotificationChannel(ch);
+                  }
+                  PendingIntent stop = PendingIntent.getService(this, 1, new Intent(this, ScreenService.class).setAction("stop"), Notifier.piFlags(false));
+                  PendingIntent open = PendingIntent.getActivity(this, 2, new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), Notifier.piFlags(false));
+                  Notification.Builder b = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(this, CH) : new Notification.Builder(this);
+                  b.setSmallIcon(R.drawable.ic_stat).setContentTitle("Идёт показ экрана").setContentText("Собеседники видят ваш экран")
+                          .setOngoing(true).setContentIntent(open)
+                          .addAction(new Notification.Action.Builder(null, "Остановить", stop).build());
+                  return b.build();
+              }
+
+              @Override
+              public void onDestroy() {
+                  running = false;
+                  synchronized (LOCK) { frame = null; LOCK.notifyAll(); }
+                  try { if (vd != null) vd.release(); } catch (Exception ignored) { }
+                  try { if (reader != null) reader.close(); } catch (Exception ignored) { }
+                  try { if (mp != null) mp.stop(); } catch (Exception ignored) { }
+                  if (th != null) th.quitSafely();
+                  mp = null;
+                  emit("stopped");
+                  super.onDestroy();
+              }
+          }
+          TSEOF
           mkdir -p "$(dirname "app/src/main/java/com/topsstudio/messenger/Updater.java")"
           cat > app/src/main/java/com/topsstudio/messenger/Updater.java <<'TSEOF'
           package com.topsstudio.messenger;
@@ -2151,16 +2440,15 @@ jobs:
                                   JSONObject e = ev("update");
                                   e.put("version", "1.0." + code).put("size", size).put("notes", j.optString("body", "")).put("silent", !manual);
                                   cb.event(e);
-                              } else if (manual) {
+                              } else {
+                                  latest = null;
                                   cb.event(ev("no_update"));
                               }
                           }
                       } catch (Exception e) {
-                          if (manual) {
-                              JSONObject o = ev("update_error");
-                              try { o.put("error", "Не удалось проверить: " + e.getMessage()); } catch (Exception ignored) { }
-                              cb.event(o);
-                          }
+                          JSONObject o = ev("update_error");
+                          try { o.put("error", "Не удалось проверить: " + e.getMessage()); } catch (Exception ignored) { }
+                          cb.event(o);
                       }
                   }).start();
               }
@@ -2240,6 +2528,139 @@ jobs:
                   }).start();
               }
           }
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/drawable/ic_call.xml")"
+          cat > app/src/main/res/drawable/ic_call.xml <<'TSEOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:pathData="M22,16.9v3a2,2 0,0 1,-2.2 2 19.8,19.8 0,0 1,-8.6 -3.1 19.5,19.5 0,0 1,-6 -6A19.8,19.8 0,0 1,2.1 4.2 2,2 0,0 1,4.1 2h3a2,2 0,0 1,2 1.7c0.1,1 0.4,1.9 0.7,2.8a2,2 0,0 1,-0.5 2.1L8,9.9a16,16 0,0 0,6 6l1.3,-1.3a2,2 0,0 1,2.1 -0.4c0.9,0.3 1.8,0.6 2.8,0.7a2,2 0,0 1,1.7 2z" android:fillColor="#FFFFFFFF" />
+          </vector>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/drawable/ic_call_end.xml")"
+          cat > app/src/main/res/drawable/ic_call_end.xml <<'TSEOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
+              <group android:pivotX="12" android:pivotY="12" android:rotation="135">
+                  <path android:pathData="M22,16.9v3a2,2 0,0 1,-2.2 2 19.8,19.8 0,0 1,-8.6 -3.1 19.5,19.5 0,0 1,-6 -6A19.8,19.8 0,0 1,2.1 4.2 2,2 0,0 1,4.1 2h3a2,2 0,0 1,2 1.7c0.1,1 0.4,1.9 0.7,2.8a2,2 0,0 1,-0.5 2.1L8,9.9a16,16 0,0 0,6 6l1.3,-1.3a2,2 0,0 1,2.1 -0.4c0.9,0.3 1.8,0.6 2.8,0.7a2,2 0,0 1,1.7 2z" android:fillColor="#FFFFFFFF" />
+              </group>
+          </vector>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/drawable/ic_launcher_background.xml")"
+          cat > app/src/main/res/drawable/ic_launcher_background.xml <<'TSEOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <gradient android:angle="315" android:startColor="#7c8cff" android:endColor="#ff7ab6" />
+          </shape>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/drawable/ic_launcher_foreground.xml")"
+          cat > app/src/main/res/drawable/ic_launcher_foreground.xml <<'TSEOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+              <group android:pivotX="256" android:pivotY="256" android:scaleX="0.62" android:scaleY="0.62">
+                  <path android:pathData="M394,245a138,138 0,0 1,-148 138a141,141 0,0 1,-62 -15l-86,31 31,-85a138,138 0,1 1,265 -69z" android:strokeColor="#FFFFFFFF" android:strokeWidth="36"
+                      android:strokeLineJoin="round" android:fillColor="#00000000" />
+              </group>
+          </vector>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/drawable/ic_launcher_round_bg.xml")"
+          cat > app/src/main/res/drawable/ic_launcher_round_bg.xml <<'TSEOF'
+          <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+              <corners android:radius="22dp" />
+              <gradient android:angle="315" android:startColor="#7c8cff" android:endColor="#ff7ab6" />
+          </shape>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/drawable/ic_stat.xml")"
+          cat > app/src/main/res/drawable/ic_stat.xml <<'TSEOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="24dp" android:height="24dp" android:viewportWidth="512" android:viewportHeight="512">
+              <path android:pathData="M394,245a138,138 0,0 1,-148 138a141,141 0,0 1,-62 -15l-86,31 31,-85a138,138 0,1 1,265 -69z" android:strokeColor="#FFFFFFFF" android:strokeWidth="44"
+                  android:strokeLineJoin="round" android:fillColor="#00000000" />
+          </vector>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/drawable/ic_video.xml")"
+          cat > app/src/main/res/drawable/ic_video.xml <<'TSEOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="32dp" android:height="32dp" android:viewportWidth="24" android:viewportHeight="24">
+              <path android:pathData="M23,7l-7,5 7,5zM14,5H3a2,2 0,0 0,-2 2v10a2,2 0,0 0,2 2h11a2,2 0,0 0,2 -2V7a2,2 0,0 0,-2 -2z" android:fillColor="#FFFFFFFF" />
+          </vector>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml")"
+          cat > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml <<'TSEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@drawable/ic_launcher_background" />
+              <foreground android:drawable="@drawable/ic_launcher_foreground" />
+              <monochrome android:drawable="@drawable/ic_launcher_foreground" />
+          </adaptive-icon>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/mipmap/ic_launcher.xml")"
+          cat > app/src/main/res/mipmap/ic_launcher.xml <<'TSEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+              <item android:drawable="@drawable/ic_launcher_round_bg" android:left="4dp" android:top="4dp" android:right="4dp" android:bottom="4dp" />
+              <item android:drawable="@drawable/ic_launcher_foreground" />
+          </layer-list>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/values-night-v29/styles.xml")"
+          cat > app/src/main/res/values-night-v29/styles.xml <<'TSEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">@color/splash</item>
+                  <item name="android:statusBarColor">@color/bg</item>
+                  <item name="android:navigationBarColor">@color/bg</item>
+                  <item name="android:colorAccent">@color/accent</item>
+                  <item name="android:forceDarkAllowed">false</item>
+              </style>
+          </resources>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/values-v29/styles.xml")"
+          cat > app/src/main/res/values-v29/styles.xml <<'TSEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.Light.NoActionBar">
+                  <item name="android:windowBackground">@color/splash</item>
+                  <item name="android:statusBarColor">@color/bg</item>
+                  <item name="android:navigationBarColor">@color/bg</item>
+                  <item name="android:colorAccent">@color/accent</item>
+                  <item name="android:forceDarkAllowed">false</item>
+              </style>
+          </resources>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/values/colors.xml")"
+          cat > app/src/main/res/values/colors.xml <<'TSEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="bg">#0f0f12</color>
+              <color name="splash">#0b1530</color>
+              <color name="accent">#7c8cff</color>
+          </resources>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/values/strings.xml")"
+          cat > app/src/main/res/values/strings.xml <<'TSEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <string name="app_name">TS Messenger</string>
+          </resources>
+          TSEOF
+          mkdir -p "$(dirname "app/src/main/res/values/styles.xml")"
+          cat > app/src/main/res/values/styles.xml <<'TSEOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">@color/splash</item>
+                  <item name="android:statusBarColor">@color/bg</item>
+                  <item name="android:navigationBarColor">@color/bg</item>
+                  <item name="android:colorAccent">@color/accent</item>
+                  <item name="android:colorPrimary">@color/bg</item>
+                  <item name="android:colorPrimaryDark">@color/bg</item>
+              </style>
+              <style name="CallTheme" parent="android:Theme.Material.NoActionBar">
+                  <item name="android:windowBackground">@color/splash</item>
+                  <item name="android:statusBarColor">#00000000</item>
+                  <item name="android:navigationBarColor">#00000000</item>
+                  <item name="android:windowTranslucentStatus">false</item>
+              </style>
+          </resources>
           TSEOF
 
       - name: Ключ подписи
