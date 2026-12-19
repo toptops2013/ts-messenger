@@ -233,7 +233,7 @@ jobs:
                   final int chat = i.getIntExtra("chat", 0);
                   final long msg = i.getLongExtra("msg", 0);
                   final Context app = c.getApplicationContext();
-                  if (a.equals("ts.dismiss")) { Notifier.forget(chat); return; }
+                  if (a.equals("ts.dismiss")) { Notifier.forget(app, chat); return; }
                   final PendingResult pr = goAsync();
                   new Thread(() -> {
                       try {
@@ -337,10 +337,14 @@ jobs:
 
               @JavascriptInterface
               public void notify(String json) {
-                  if (!ok() || PushService.running || MainActivity.visible) return;
+                  if (!ok() || PushService.connected || MainActivity.visible || !Prefs.enabled(a)) return;
                   try {
                       JSONObject o = new JSONObject(json);
-                      Notifier.simple(a, o.optString("title", "TS Messenger"), o.optString("body", ""), o.optInt("chat"));
+                      if (o.optLong("id") > 0 && o.optInt("chat") > 0) {
+                          Notifier.message(a, new JSONObject().put("chat", o.optInt("chat")).put("id", o.optLong("id"))
+                                  .put("title", o.optString("title", "TS Messenger")).put("text", o.optString("body", ""))
+                                  .put("ts", System.currentTimeMillis() / 1000));
+                      } else Notifier.simple(a, o.optString("title", "TS Messenger"), o.optString("body", ""), o.optInt("chat"));
                   } catch (Exception ignored) { }
               }
 
@@ -1258,10 +1262,11 @@ jobs:
                   super.onResume();
                   visible = true;
                   Notifier.clearMessages(this);
+                  if (Prefs.loggedIn(this)) PushService.startIfNeeded(this);
                   if (Updater.waitingPermission && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
                       Updater.install(this, this::onUpdateEvent);
                   }
-                  if (pageReady) emit("resume", "x", "1");
+                  if (pageReady) { emit("resume", "x", "1"); emit("notif", "state", notifState()); }
               }
 
               @Override
@@ -1761,7 +1766,7 @@ jobs:
 
               @SuppressWarnings("deprecation")
               static synchronized void message(Context c, JSONObject n) {
-                  if (!Prefs.enabled(c)) return;
+                  if (!Prefs.enabled(c) || !enabled(c)) return;
                   int chat = n.optInt("chat");
                   if (chat <= 0) return;
                   ChatN cn = chats.get(chat);
@@ -1769,6 +1774,7 @@ jobs:
                   cn.title = n.optString("title", "Сообщение");
                   cn.group = n.optBoolean("group");
                   long id = n.optLong("id");
+                  if (id > 0 && id <= cn.lastId) return;
                   cn.lastId = Math.max(cn.lastId, id);
                   String text = Prefs.showText(c) ? n.optString("text", "") : "Новое сообщение";
                   String sender = n.optString("sender", "");
@@ -1827,9 +1833,10 @@ jobs:
               }
 
               private static void summary(Context c) {
-                  if (chats.isEmpty()) { nm(c).cancel(ID_SUMMARY); return; }
+                  if (chats.size() < 2) { nm(c).cancel(ID_SUMMARY); return; }
                   int total = 0;
-                  for (ChatN cn : chats.values()) total += cn.lines.size();
+                  for (ChatN cn : chats.values()) for (Line l : cn.lines) if (l.id > 0) total++;
+                  if (total == 0) { nm(c).cancel(ID_SUMMARY); return; }
                   Notification.Builder b = builder(c, CH_MSG)
                           .setContentTitle("TS Messenger")
                           .setContentText(total + " новых сообщений")
@@ -1855,16 +1862,30 @@ jobs:
                   if (cn.lines.isEmpty()) cancelChat(c, chat); else post(c, chat, cn, false);
               }
 
+              static synchronized void readThrough(Context c, int chat, long id) {
+                  ChatN cn = chats.get(chat);
+                  if (cn == null || id >= cn.lastId) { cancelChat(c, chat); return; }
+                  for (Iterator<Line> it = cn.lines.iterator(); it.hasNext();) {
+                      Line l = it.next(); if (l.id > 0 && l.id <= id) it.remove();
+                  }
+                  if (cn.lines.isEmpty()) cancelChat(c, chat); else post(c, chat, cn, false);
+              }
+
               static synchronized void cancelChat(Context c, int chat) {
                   chats.remove(chat);
                   nm(c).cancel(chatId(chat));
                   summary(c);
               }
 
-              static synchronized void forget(int chat) { chats.remove(chat); }
+              static synchronized void forget(Context c, int chat) { chats.remove(chat); summary(c); }
 
               static synchronized void clearMessages(Context c) {
                   for (Integer chat : new ArrayList<>(chats.keySet())) nm(c).cancel(chatId(chat));
+                  if (Build.VERSION.SDK_INT >= 24) {
+                      for (android.service.notification.StatusBarNotification n : nm(c).getActiveNotifications()) {
+                          if (n.getId() == ID_SUMMARY || (GROUP.equals(n.getNotification().getGroup()))) nm(c).cancel(n.getId());
+                      }
+                  }
                   chats.clear();
                   nm(c).cancel(ID_SUMMARY);
               }
@@ -1935,7 +1956,9 @@ jobs:
               static Notification background(Context c) {
                   return builder(c, CH_BG)
                           .setContentTitle("TS Messenger")
-                          .setContentText("Получаем новые сообщения")
+                          .setContentText("Фоновое подключение активно")
+                          .setOnlyAlertOnce(true)
+                          .setCategory(Notification.CATEGORY_SERVICE)
                           .setOngoing(true)
                           .setShowWhen(false)
                           .setContentIntent(openApp(c, 0, null))
@@ -2016,12 +2039,13 @@ jobs:
 
           public class PushService extends Service {
               static volatile boolean running;
+              static volatile boolean connected;
 
               private final Handler h = new Handler(Looper.getMainLooper());
               private WebSocket ws;
               private long backoff = 2000;
               private boolean stopped;
-              private int gen;
+              private volatile int gen;
               private ConnectivityManager.NetworkCallback netCb;
 
               static boolean shouldRun(Context c) {
@@ -2030,6 +2054,7 @@ jobs:
 
               static void startIfNeeded(Context c) {
                   if (!shouldRun(c)) { stop(c); return; }
+                  if (running) return;
                   Intent i = new Intent(c, PushService.class);
                   try {
                       if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
@@ -2084,6 +2109,8 @@ jobs:
               private void reconnect() {
                   if (stopped) return;
                   h.removeCallbacks(retry);
+                  connected = false;
+                  ++gen;
                   if (ws != null) { ws.cancel(); ws = null; }
                   connect();
               }
@@ -2109,11 +2136,13 @@ jobs:
                           .build();
                   final int my = ++gen;
                   ws = Net.http().newWebSocket(r, new WebSocketListener() {
-                      @Override public void onOpen(WebSocket s, Response resp) { h.post(() -> { if (my == gen) backoff = 2000; }); }
+                      @Override public void onOpen(WebSocket s, Response resp) { h.post(() -> { if (my == gen && !stopped) { backoff = 2000; connected = true; } }); }
 
                       @Override public void onMessage(WebSocket s, String text) {
-                          if (my != gen) return;
-                          try { handle(new JSONObject(text)); } catch (Exception ignored) { }
+                          h.post(() -> {
+                              if (my != gen || stopped || !shouldRun(PushService.this)) return;
+                              try { handle(new JSONObject(text)); } catch (Exception ignored) { }
+                          });
                       }
 
                       @Override public void onClosing(WebSocket s, int code, String reason) { s.close(1000, null); }
@@ -2129,6 +2158,7 @@ jobs:
 
               private void dropped(int my, int code) {
                   if (my != gen) return;
+                  connected = false;
                   ws = null;
                   if (code == 4001) {
                       Prefs.setLoggedIn(this, false);
@@ -2150,7 +2180,7 @@ jobs:
                           Notifier.removeMessage(this, d.optInt("chat"), d.optLong("id"));
                           break;
                       case "read":
-                          Notifier.cancelChat(this, d.optInt("chat"));
+                          Notifier.readThrough(this, d.optInt("chat"), d.optLong("id"));
                           break;
                       case "call":
                           if (!front) Notifier.call(this, d);
@@ -2166,6 +2196,8 @@ jobs:
               public void onDestroy() {
                   stopped = true;
                   running = false;
+                  connected = false;
+                  ++gen;
                   h.removeCallbacksAndMessages(null);
                   if (ws != null) ws.close(1000, null);
                   try {
