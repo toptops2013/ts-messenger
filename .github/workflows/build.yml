@@ -1,13 +1,14 @@
-name: Android APK
+name: TS Messenger Android + Windows
 
 on:
   push:
+    branches: [main]
     paths:
       - ".github/workflows/build.yml"
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: android-apk
@@ -2796,17 +2797,140 @@ jobs:
           KS_PASS: ${{ secrets.KEYSTORE_PASSWORD }}
         run: gradle --no-daemon --stacktrace assembleRelease
 
-      - name: Опубликовать релиз
-        env:
-          GH_TOKEN: ${{ github.token }}
-          NOTES: ${{ github.event.head_commit.message }}
+      - name: Подготовить APK
+        run: cp proj/app/build/outputs/apk/release/app-release.apk ts-messenger.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TS-Messenger-Android
+          path: ts-messenger.apk
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Generate Windows client
+        shell: pwsh
         run: |
-          cp proj/app/build/outputs/apk/release/app-release.apk ts-messenger.apk
-          [ -n "$NOTES" ] || NOTES="Обновление приложения"
-          gh release create "v$VERSION_CODE" ts-messenger.apk \
+          New-Item -ItemType Directory -Force windows-client | Out-Null
+          @'
+          "use strict";
+          const {app,BrowserWindow,session,shell,dialog,Menu,desktopCapturer,net}=require("electron");
+          const SITE="https://m.topsstudio.com";
+          const RELEASES="https://github.com/toptops2013/ts-messenger/releases";
+          let win;
+          const trusted = url => {try{return new URL(url).origin===SITE}catch{return false}};
+          const external = url => {try{const u=new URL(url);if(["https:","http:"].includes(u.protocol)) shell.openExternal(u.href).catch(()=>{})}catch{}};
+          async function updates(manual=false){
+           try{
+            const r=await net.fetch("https://api.github.com/repos/toptops2013/ts-messenger/releases/latest",{headers:{"Accept":"application/vnd.github+json"}});
+            if(!r.ok)throw Error("HTTP "+r.status);
+            const next=await r.json();
+            const current=Number(app.getVersion().split(".").at(-1));
+            const tag=typeof next.tag_name==="string" && /^v([0-9]+)$/.exec(next.tag_name);
+            const hasExe=Array.isArray(next.assets)&&next.assets.some(a=>a.name==="TS-Messenger-Setup.exe");
+            if(next.draft||next.prerelease||!tag||!hasExe)throw Error("No combined release");
+            if(Number(tag[1])>current){
+             const ask=await dialog.showMessageBox(win,{type:"info",title:"TS Messenger",message:"Доступно обновление "+next.tag_name,detail:"Откройте официальный релиз GitHub и установите новую версию вручную.",buttons:["Открыть GitHub","Позже"],cancelId:1});
+             if(ask.response===0)external(RELEASES+"/tag/"+next.tag_name);
+            }else if(manual) await dialog.showMessageBox(win,{message:"Установлена актуальная версия."});
+           }catch(e){if(manual)await dialog.showMessageBox(win,{type:"warning",message:"Не удалось проверить обновление.",detail:"Проверьте доступ к GitHub."})}
+          }
+          function create(){
+           const ses=session.fromPartition("persist:ts-messenger");
+           const allowed=new Set(["media","notifications","display-capture","speaker-selection","fullscreen"]);
+           ses.setPermissionCheckHandler((wc,p,origin,details)=>wc===win?.webContents&&trusted(origin)&&allowed.has(p)&&(!details?.embeddingOrigin||trusted(details.embeddingOrigin)));
+           ses.setPermissionRequestHandler((wc,p,cb,details)=>cb(wc===win?.webContents&&trusted(details.requestingUrl||wc.getURL())&&allowed.has(p)&&details.isMainFrame!==false));
+           ses.setDisplayMediaRequestHandler(async(req,cb)=>{
+            try{
+             if(!win||req.frame!==win.webContents.mainFrame||!trusted(req.securityOrigin)||!req.userGesture||!req.videoRequested)return cb({});
+             const screens=await desktopCapturer.getSources({types:["screen"],thumbnailSize:{width:0,height:0}});
+             if(!screens.length)return cb({});
+             const choices=screens.slice(0,8);
+             const answer=await dialog.showMessageBox(win,{type:"question",title:"Демонстрация экрана",message:"Разрешить показ выбранного экрана в звонке?",detail:"Содержимое экрана будет видно собеседникам до остановки демонстрации.",buttons:[...choices.map((s,i)=>"Экран "+(i+1)),"Отмена"],defaultId:choices.length,cancelId:choices.length});
+             if(answer.response>=choices.length||!trusted(win.webContents.getURL()))return cb({});
+             cb({video:choices[answer.response]});
+            }catch{cb({})}
+           });
+           win=new BrowserWindow({width:1200,height:850,minWidth:375,minHeight:550,title:"TS Messenger",backgroundColor:"#101018",
+            webPreferences:{session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,spellcheck:true}});
+           win.webContents.setWindowOpenHandler(({url})=>{external(url);return {action:"deny"}});
+           win.webContents.on("will-navigate",(e,url)=>{if(!trusted(url)){e.preventDefault();external(url)}});
+           win.webContents.on("will-redirect",(e,url)=>{if(!trusted(url))e.preventDefault()});
+           win.webContents.on("will-attach-webview",e=>e.preventDefault());
+           Menu.setApplicationMenu(Menu.buildFromTemplate([
+            {label:"Приложение",submenu:[{label:"Проверить обновления",click:()=>updates(true)},{label:"Перезагрузить",role:"reload"},{label:"Выход",role:"quit"}]},
+            {label:"Вид",submenu:[{role:"resetZoom"},{role:"zoomIn"},{role:"zoomOut"},{role:"togglefullscreen"}]},
+            {label:"Помощь",submenu:[{label:"Удалённая помощь Windows",click:()=>dialog.showMessageBox(win,{message:"Удалённая помощь",detail:"Для управления чужим ПК откройте «Быстрая помощь» (Quick Assist) в Windows. Владелец ПК должен подтвердить подключение и разрешить управление. TS Messenger пока не предоставляет управление системой."})}]}
+           ]));
+           win.loadURL(SITE);
+           win.on("closed",()=>{win=null});
+           setTimeout(()=>{if(win)updates()},5000);
+          }
+          if (!app.requestSingleInstanceLock()) app.quit();
+          else {app.on("second-instance",()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});app.whenReady().then(create);app.on("window-all-closed",()=>app.quit())}
+          '@ | Set-Content -Encoding utf8 windows-client/main.cjs
+          @'
+          {
+            "name":"ts-messenger-windows","version":"1.0.0","description":"TS Messenger for Windows","author":"TopsStudio",
+            "main":"main.cjs","private":true,
+            "scripts":{"start":"electron .","dist":"electron-builder --win nsis --x64 --publish never"},
+            "devDependencies":{"electron":"45.8.2","electron-builder":"26.0.12"},
+            "build":{"appId":"com.topsstudio.messenger.windows","productName":"TS Messenger","files":["main.cjs","package.json"],"win":{"target":"nsis","artifactName":"TS-Messenger-Setup.exe"},"nsis":{"oneClick":false,"perMachine":false,"allowElevation":false,"allowToChangeInstallationDirectory":true}}
+          }
+          '@ | Set-Content -Encoding utf8 windows-client/package.json
+      - name: Build installer
+        working-directory: windows-client
+        shell: pwsh
+        run: |
+          npm version "1.0.$env:GITHUB_RUN_NUMBER" --no-git-tag-version
+          npm install --no-audit --no-fund
+          node --check main.cjs
+          npm run dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TS-Messenger-Windows
+          path: windows-client/dist/TS-Messenger-Setup.exe
+          if-no-files-found: error
+
+
+  release:
+    name: Единый релиз Android и Windows
+    needs: [build, windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+      GH_TOKEN: ${{ github.token }}
+      NOTES: ${{ github.event.head_commit.message }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TS-Messenger-Android
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: TS-Messenger-Windows
+          path: release
+      - name: Опубликовать APK и EXE одним релизом
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s release/ts-messenger.apk
+          test -s release/TS-Messenger-Setup.exe
+          [ -n "$NOTES" ] || NOTES="Обновление Android и Windows"
+          gh release create "v$VERSION_CODE" release/ts-messenger.apk release/TS-Messenger-Setup.exe \
             --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
             --title "TS Messenger 1.0.$VERSION_CODE" \
             --notes "$NOTES" \
             --latest
-          echo "### Готово: TS Messenger 1.0.$VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"
-          echo "Скачать: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/ts-messenger.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "### TS Messenger 1.0.$VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"
+          echo "Android: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/ts-messenger.apk" >> "$GITHUB_STEP_SUMMARY"
+          echo "Windows: https://github.com/$GITHUB_REPOSITORY/releases/latest/download/TS-Messenger-Setup.exe" >> "$GITHUB_STEP_SUMMARY"
