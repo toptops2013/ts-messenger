@@ -2808,39 +2808,132 @@ jobs:
 
   windows:
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
       - name: Generate Windows client
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force windows-client | Out-Null
+          New-Item -ItemType Directory -Force windows-client/controller | Out-Null
           @'
           "use strict";
-          const {app,BrowserWindow,session,shell,dialog,Menu,desktopCapturer,net}=require("electron");
-          const SITE="https://m.topsstudio.com";
-          const RELEASES="https://github.com/toptops2013/ts-messenger/releases";
-          let win;
-          const trusted = url => {try{return new URL(url).origin===SITE}catch{return false}};
-          const external = url => {try{const u=new URL(url);if(["https:","http:"].includes(u.protocol)) shell.openExternal(u.href).catch(()=>{})}catch{}};
-          async function updates(manual=false){
+          const {app,BrowserWindow,session,shell,dialog,Menu,desktopCapturer,net,ipcMain,screen,Tray,Notification,powerMonitor}=require("electron");
+          const {spawn}=require("node:child_process");
+          const {randomUUID}=require("node:crypto");
+          const path=require("node:path");
+          const SITE="https://m.topsstudio.com", RELEASES="https://github.com/toptops2013/ts-messenger/releases";
+          const ICON=path.join(__dirname,"icon.png");
+          let win,tray,quitting=false,capture=null,active=null,consenting=false,consentGeneration=0;
+          const notices=new Map(),seen=new Set();
+          const trusted=url=>{try{return new URL(url).origin===SITE}catch{return false}};
+          const valid=e=>!!win&&!win.isDestroyed()&&e.sender===win.webContents&&e.senderFrame===win.webContents.mainFrame&&trusted(e.senderFrame.url);
+          const external=url=>{try{const u=new URL(url);if(["https:","http:"].includes(u.protocol))shell.openExternal(u.href).catch(()=>{})}catch{}};
+          const emit=data=>{if(win&&!win.isDestroyed()&&trusted(win.webContents.getURL()))win.webContents.send("ts:event",data)};
+          const focus=()=>{if(win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus()}};
+          const text=(v,n)=>typeof v==="string"?v.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,n):"";
+          async function updates(){
            try{
             const r=await net.fetch("https://api.github.com/repos/toptops2013/ts-messenger/releases/latest",{headers:{"Accept":"application/vnd.github+json"}});
             if(!r.ok)throw Error("HTTP "+r.status);
-            const next=await r.json();
-            const current=Number(app.getVersion().split(".").at(-1));
-            const tag=typeof next.tag_name==="string" && /^v([0-9]+)$/.exec(next.tag_name);
-            const hasExe=Array.isArray(next.assets)&&next.assets.some(a=>a.name==="TS-Messenger-Setup.exe");
-            if(next.draft||next.prerelease||!tag||!hasExe)throw Error("No combined release");
-            if(Number(tag[1])>current){
-             const ask=await dialog.showMessageBox(win,{type:"info",title:"TS Messenger",message:"Доступно обновление "+next.tag_name,detail:"Откройте официальный релиз GitHub и установите новую версию вручную.",buttons:["Открыть GitHub","Позже"],cancelId:1});
-             if(ask.response===0)external(RELEASES+"/tag/"+next.tag_name);
-            }else if(manual) await dialog.showMessageBox(win,{message:"Установлена актуальная версия."});
-           }catch(e){if(manual)await dialog.showMessageBox(win,{type:"warning",message:"Не удалось проверить обновление.",detail:"Проверьте доступ к GitHub."})}
+            const next=await r.json(),tag=typeof next.tag_name==="string"&&/^v([0-9]+)$/.exec(next.tag_name);
+            if(!tag||next.draft||next.prerelease||!next.assets?.some(a=>a.name==="TS-Messenger-Setup.exe"))throw Error("No combined release");
+            return {version:app.getVersion(),next:Number(tag[1])>Number(app.getVersion().split(".").at(-1))?next.tag_name:null};
+           }catch{return {error:"Не удалось проверить обновление. Проверьте доступ к GitHub."}}
+          }
+          function closeNotice(tag){const n=notices.get(tag);if(n){notices.delete(tag);n.close()}}
+          function notice(data){
+           if(!Notification.isSupported()||!data||typeof data!=="object")return false;
+           if(win?.isFocused()&&!data.test)return false;
+           const title=text(data.title,100)||"TS Messenger",body=text(data.body,300),tag=text(data.tag,100),chat=Number(data.chat)||0;
+           const id=Number(data.id)||0,key=id>0?tag+":"+id:tag.startsWith("call:")?tag:"";
+           if(key&&seen.has(key))return true;
+           if(key){seen.add(key);while(seen.size>512)seen.delete(seen.values().next().value)}
+           if(tag)closeNotice(tag);
+           const n=new Notification({title,body,icon:ICON,silent:false});
+           if(tag)notices.set(tag,n);
+           n.on("click",()=>{focus();if(chat>0)emit({type:"open-chat",chat})});
+           n.on("close",()=>{if(notices.get(tag)===n)notices.delete(tag)});
+           n.show();return true;
+          }
+          function stopControl(reason="Управление завершено"){
+           consentGeneration++;
+           const s=active;if(!s)return;
+           active=null;clearTimeout(s.timeout);
+           try{s.child.stdin.end(JSON.stringify({type:"stop"})+"\n")}catch{}
+           const killer=setTimeout(()=>{if(s.child.exitCode===null)s.child.kill()},2000);
+           killer.unref();
+           emit({type:"control-ended",id:s.id,reason});
+          }
+          function endCapture(reason){const had=!!capture;capture=null;stopControl(reason);if(had)emit({type:"capture-ended",reason});}
+          function cleanCommand(c){
+           if(!c||typeof c!=="object")return null;
+           const n=v=>typeof v==="number"&&Number.isFinite(v)&&v>=0&&v<=1;
+           if(c.type==="ping"||c.type==="release")return {type:c.type};
+           if(c.type==="key"&&Number.isInteger(c.vk)&&c.vk>=8&&c.vk<=222&&typeof c.down==="boolean")
+            return {type:"key",vk:c.vk,down:c.down};
+           if(!n(c.x)||!n(c.y))return null;
+           if(c.type==="move")return {type:"move",x:c.x,y:c.y};
+           if(c.type==="button"&&Number.isInteger(c.button)&&c.button>=0&&c.button<=2&&typeof c.down==="boolean")
+            return {type:"button",x:c.x,y:c.y,button:c.button,down:c.down};
+           if(c.type==="wheel"&&Number.isInteger(c.delta)&&Math.abs(c.delta)<=5)return {type:"wheel",x:c.x,y:c.y,delta:c.delta};
+           return null;
+          }
+          async function requestControl(req){
+           if(!capture||!capture.displayId||active||consenting||!req||typeof req!=="object")return {ok:false,reason:"Управление сейчас недоступно"};
+           const selected=capture,generation=consentGeneration,who=text(req.name,70).trim()||"Участник звонка";
+           consenting=true;
+           try{
+            focus();
+            const ask=await dialog.showMessageBox(win,{type:"warning",title:"TS Messenger — разрешение управления",message:who+" запрашивает управление вашим экраном",detail:"Разрешайте только знакомым людям. Они смогут нажимать клавиши и кнопки мыши на выбранном экране. Доступ ограничен 15 минутами. Win + Esc или кнопка «Стоп» прекращает управление. Разрешение не сохраняется.",buttons:["Отказать","Разрешить на 15 минут"],defaultId:0,cancelId:0,noLink:true});
+            if(ask.response!==1||generation!==consentGeneration||capture!==selected||active||!trusted(win.webContents.getURL()))return {ok:false,reason:"Доступ не разрешён"};
+            const display=screen.getAllDisplays().find(d=>String(d.id)===selected.displayId);
+            if(!display)return {ok:false,reason:"Экран больше недоступен"};
+            const point=screen.dipToScreenPoint({x:display.bounds.x,y:display.bounds.y});
+            const args=[point.x,point.y,Math.round(display.bounds.width*display.scaleFactor),Math.round(display.bounds.height*display.scaleFactor)].map(String);
+            const helper=path.join(process.resourcesPath,"controller","TSControl.exe");
+            const child=spawn(helper,args,{windowsHide:true,stdio:["pipe","pipe","ignore"],shell:false});
+            const s={id:randomUUID(),child,ready:false,rate:0,stamp:Date.now(),timeout:null};
+            active=s;
+            child.stdin.on("error",()=>{if(active===s)stopControl("Компонент управления остановлен")});
+            child.on("exit",()=>{if(active===s)stopControl("Управление остановлено на ПК владельца")});
+            const result=await new Promise(resolve=>{
+             let done=false,buf="";
+             const finish=v=>{if(done)return;done=true;clearTimeout(t);resolve(v)};
+             const t=setTimeout(()=>finish(false),5000);
+             child.on("error",()=>finish(false));child.on("exit",()=>finish(false));
+             child.stdout.on("data",b=>{buf+=b.toString();if(buf.includes("READY"))finish(true);if(buf.length>4096)finish(false)});
+            });
+            if(!result||active!==s||capture!==selected){if(active===s)stopControl("Не удалось запустить защищённый компонент");return {ok:false,reason:"Не удалось запустить управление. Проверьте Win + Esc и выбранный монитор."}}
+            s.ready=true;s.timeout=setTimeout(()=>{if(active===s)stopControl("Истекло время разрешения")},15*60*1000);
+            return {ok:true,id:s.id};
+           }catch{return {ok:false,reason:"Не удалось начать управление"}}finally{consenting=false}
+          }
+          function registerIPC(){
+           const handle=(name,fn)=>ipcMain.handle(name,(e,...args)=>valid(e)?fn(...args):null);
+           handle("ts:info",()=>({platform:"windows",version:app.getVersion(),remoteControl:true,notifications:Notification.isSupported()}));
+           handle("ts:update",updates);
+           handle("ts:open-update",tag=>{if(typeof tag==="string"&&/^v[0-9]{1,12}$/.test(tag))external(RELEASES+"/tag/"+tag)});
+           handle("ts:notify",notice);
+           handle("ts:clear-call",id=>closeNotice("call:"+text(id,40)));
+           handle("ts:capture-ended",()=>endCapture("Демонстрация остановлена"));
+           handle("ts:control-request",requestControl);
+           handle("ts:control-stop",()=>stopControl("Владелец остановил управление"));
+           ipcMain.on("ts:control-input",(e,id,data)=>{
+            if(!valid(e)||!active?.ready||active.id!==id||!capture)return;
+            const c=cleanCommand(data);if(!c){stopControl("Получены недопустимые команды");return}
+            const now=Date.now();if(now-active.stamp>=1000){active.rate=0;active.stamp=now}
+            if(++active.rate>110){stopControl("Превышен лимит команд");return}
+            try{if(!active.child.stdin.write(JSON.stringify(c)+"\n"))stopControl("Перегрузка канала управления")}catch{stopControl("Компонент управления недоступен")}
+           });
           }
           function create(){
+           app.setAppUserModelId("com.topsstudio.messenger.windows");
+           Menu.setApplicationMenu(null);
            const ses=session.fromPartition("persist:ts-messenger");
            const allowed=new Set(["media","notifications","display-capture","speaker-selection","fullscreen"]);
            ses.setPermissionCheckHandler((wc,p,origin,details)=>wc===win?.webContents&&trusted(origin)&&allowed.has(p)&&(!details?.embeddingOrigin||trusted(details.embeddingOrigin)));
@@ -2848,41 +2941,254 @@ jobs:
            ses.setDisplayMediaRequestHandler(async(req,cb)=>{
             try{
              if(!win||req.frame!==win.webContents.mainFrame||!trusted(req.securityOrigin)||!req.userGesture||!req.videoRequested)return cb({});
+             endCapture("Выбран другой экран");
              const screens=await desktopCapturer.getSources({types:["screen"],thumbnailSize:{width:0,height:0}});
              if(!screens.length)return cb({});
              const choices=screens.slice(0,8);
-             const answer=await dialog.showMessageBox(win,{type:"question",title:"Демонстрация экрана",message:"Разрешить показ выбранного экрана в звонке?",detail:"Содержимое экрана будет видно собеседникам до остановки демонстрации.",buttons:[...choices.map((s,i)=>"Экран "+(i+1)),"Отмена"],defaultId:choices.length,cancelId:choices.length});
+             const answer=await dialog.showMessageBox(win,{type:"question",title:"Демонстрация экрана",message:"Какой экран показать в звонке?",detail:"Собеседникам будет видно содержимое выбранного экрана. Управление выдаётся отдельно.",buttons:[...choices.map((s,i)=>"Экран "+(i+1)),"Отмена"],defaultId:choices.length,cancelId:choices.length});
              if(answer.response>=choices.length||!trusted(win.webContents.getURL()))return cb({});
+             capture={displayId:String(choices[answer.response].display_id)};
              cb({video:choices[answer.response]});
-            }catch{cb({})}
+            }catch{endCapture();cb({})}
            });
-           win=new BrowserWindow({width:1200,height:850,minWidth:375,minHeight:550,title:"TS Messenger",backgroundColor:"#101018",
-            webPreferences:{session:ses,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,spellcheck:true}});
+           win=new BrowserWindow({width:1200,height:850,minWidth:375,minHeight:550,title:"TS Messenger",icon:ICON,backgroundColor:"#101018",autoHideMenuBar:true,
+            webPreferences:{session:ses,preload:path.join(__dirname,"preload.cjs"),backgroundThrottling:false,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,spellcheck:true}});
+           win.setMenu(null);win.setMenuBarVisibility(false);
            win.webContents.setWindowOpenHandler(({url})=>{external(url);return {action:"deny"}});
-           win.webContents.on("will-navigate",(e,url)=>{if(!trusted(url)){e.preventDefault();external(url)}});
-           win.webContents.on("will-redirect",(e,url)=>{if(!trusted(url))e.preventDefault()});
+           win.webContents.on("will-navigate",(e,url)=>{endCapture("Навигация");if(!trusted(url)){e.preventDefault();external(url)}});
+           win.webContents.on("will-redirect",(e,url)=>{if(!trusted(url)){endCapture("Навигация");e.preventDefault()}});
+           win.webContents.on("did-start-navigation",(_e,_url,inPlace,main)=>{if(main&&!inPlace)endCapture("Страница обновлена")});
+           win.webContents.on("render-process-gone",()=>endCapture("Соединение с приложением потеряно"));
            win.webContents.on("will-attach-webview",e=>e.preventDefault());
-           Menu.setApplicationMenu(Menu.buildFromTemplate([
-            {label:"Приложение",submenu:[{label:"Проверить обновления",click:()=>updates(true)},{label:"Перезагрузить",role:"reload"},{label:"Выход",role:"quit"}]},
-            {label:"Вид",submenu:[{role:"resetZoom"},{role:"zoomIn"},{role:"zoomOut"},{role:"togglefullscreen"}]},
-            {label:"Помощь",submenu:[{label:"Удалённая помощь Windows",click:()=>dialog.showMessageBox(win,{message:"Удалённая помощь",detail:"Для управления чужим ПК откройте «Быстрая помощь» (Quick Assist) в Windows. Владелец ПК должен подтвердить подключение и разрешить управление. TS Messenger пока не предоставляет управление системой."})}]}
-           ]));
-           win.loadURL(SITE);
+           win.on("close",e=>{endCapture("Окно приложения закрыто");if(!quitting){e.preventDefault();win.hide()}});
            win.on("closed",()=>{win=null});
-           setTimeout(()=>{if(win)updates()},5000);
+           tray=new Tray(ICON);tray.setToolTip("TS Messenger");
+           tray.on("click",focus);
+           tray.setContextMenu(Menu.buildFromTemplate([{label:"Открыть TS Messenger",click:focus},{label:"Выход",click:()=>app.quit()}]));
+           powerMonitor.on("lock-screen",()=>endCapture("Экран заблокирован"));
+           powerMonitor.on("suspend",()=>endCapture("ПК приостановлен"));
+           screen.on("display-removed",()=>endCapture("Экран отключён"));
+           screen.on("display-metrics-changed",()=>endCapture("Параметры экрана изменились"));
+           registerIPC();
+           win.loadURL(SITE);
+           setTimeout(async()=>{const r=await updates();if(r.next)emit({type:"update-available",tag:r.next})},8000);
           }
-          if (!app.requestSingleInstanceLock()) app.quit();
-          else {app.on("second-instance",()=>{if(win){if(win.isMinimized())win.restore();win.focus()}});app.whenReady().then(create);app.on("window-all-closed",()=>app.quit())}
+          if(!app.requestSingleInstanceLock())app.quit();
+          else{
+           app.on("second-instance",focus);
+           app.on("before-quit",()=>{quitting=true;endCapture("Приложение завершено")});
+           app.whenReady().then(create);
+          }
           '@ | Set-Content -Encoding utf8 windows-client/main.cjs
           @'
+          "use strict";
+          const {contextBridge,ipcRenderer}=require("electron");
+          contextBridge.exposeInMainWorld("TSDesktop",Object.freeze({
+           info:()=>ipcRenderer.invoke("ts:info"),
+           checkUpdate:()=>ipcRenderer.invoke("ts:update"),
+           openUpdate:tag=>ipcRenderer.invoke("ts:open-update",tag),
+           notify:data=>ipcRenderer.invoke("ts:notify",data),
+           clearCall:call=>ipcRenderer.invoke("ts:clear-call",call),
+           captureEnded:()=>ipcRenderer.invoke("ts:capture-ended"),
+           requestControl:request=>ipcRenderer.invoke("ts:control-request",request),
+           controlInput:(id,command)=>ipcRenderer.send("ts:control-input",id,command),
+           stopControl:()=>ipcRenderer.invoke("ts:control-stop"),
+           onEvent:fn=>{if(typeof fn!=="function")return;const listener=(_e,data)=>fn(data);ipcRenderer.on("ts:event",listener);return()=>ipcRenderer.removeListener("ts:event",listener)}
+          }));
+          '@ | Set-Content -Encoding utf8 windows-client/preload.cjs
+          @'
           {
-            "name":"ts-messenger-windows","version":"1.0.0","description":"TS Messenger for Windows","author":"TopsStudio",
-            "main":"main.cjs","private":true,
-            "scripts":{"start":"electron .","dist":"electron-builder --win nsis --x64 --publish never"},
-            "devDependencies":{"electron":"45.8.2","electron-builder":"26.0.12"},
-            "build":{"appId":"com.topsstudio.messenger.windows","productName":"TS Messenger","files":["main.cjs","package.json"],"win":{"target":"nsis","artifactName":"TS-Messenger-Setup.exe"},"nsis":{"oneClick":false,"perMachine":false,"allowElevation":false,"allowToChangeInstallationDirectory":true}}
+            "name": "ts-messenger-windows",
+            "version": "1.0.0",
+            "description": "TS Messenger for Windows",
+            "author": "TopsStudio",
+            "main": "main.cjs",
+            "private": true,
+            "scripts": {
+              "start": "electron .",
+              "dist": "electron-builder --win nsis --x64 --publish never"
+            },
+            "devDependencies": {
+              "electron": "45.8.2",
+              "electron-builder": "26.0.12"
+            },
+            "build": {
+              "appId": "com.topsstudio.messenger.windows",
+              "productName": "TS Messenger",
+              "files": [
+                "main.cjs",
+                "preload.cjs",
+                "icon.png",
+                "package.json"
+              ],
+              "win": {
+                "target": "nsis",
+                "artifactName": "TS-Messenger-Setup.exe",
+                "icon": "icon.png"
+              },
+              "nsis": {
+                "oneClick": false,
+                "perMachine": false,
+                "allowElevation": false,
+                "allowToChangeInstallationDirectory": true
+              },
+              "extraResources": [
+                {
+                  "from": "controller-dist",
+                  "to": "controller",
+                  "filter": [
+                    "TSControl.exe"
+                  ]
+                }
+              ]
+            }
           }
           '@ | Set-Content -Encoding utf8 windows-client/package.json
+          @'
+          <Project Sdk="Microsoft.NET.Sdk">
+            <PropertyGroup>
+              <OutputType>Exe</OutputType>
+              <TargetFramework>net8.0-windows</TargetFramework>
+              <UseWindowsForms>true</UseWindowsForms>
+              <Nullable>enable</Nullable>
+              <ImplicitUsings>enable</ImplicitUsings>
+              <AssemblyName>TSControl</AssemblyName>
+            </PropertyGroup>
+          </Project>
+          '@ | Set-Content -Encoding utf8 windows-client/controller/controller.csproj
+          @'
+          using System.Runtime.InteropServices;
+          using System.Text.Json;
+          using System.Diagnostics;
+          using System.Drawing;
+          using System.Windows.Forms;
+          
+          internal static class Program {
+              [STAThread]
+              static void Main(string[] args) {
+                  Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+                  Application.EnableVisualStyles();
+                  if (args.Length != 4 || !args.All(x => int.TryParse(x,out _))) return;
+                  var rect = new Rectangle(int.Parse(args[0]),int.Parse(args[1]),int.Parse(args[2]),int.Parse(args[3]));
+                  if (!Screen.AllScreens.Any(s=>s.Bounds==rect)) return;
+                  Application.Run(new SessionIndicator(rect));
+              }
+          }
+          internal sealed class SessionIndicator : Form {
+              private readonly Rectangle area;
+              private readonly HashSet<ushort> keys = new();
+              private readonly HashSet<int> buttons = new();
+              private readonly System.Windows.Forms.Timer timer = new() { Interval=250 };
+              private long last = Stopwatch.GetTimestamp(), started = Stopwatch.GetTimestamp();
+              private bool ready, ending;
+              private const int HOTKEY=71;
+              public SessionIndicator(Rectangle screen) {
+                  area=screen;
+                  Text="TS Messenger — управление активно";
+                  FormBorderStyle=FormBorderStyle.None; ShowInTaskbar=false; TopMost=true;
+                  StartPosition=FormStartPosition.Manual;
+                  ClientSize=new Size(440,72);
+                  Location=new Point(area.Left+Math.Max(0,(area.Width-Width)/2),area.Top+10);
+                  BackColor=Color.FromArgb(21,24,39);
+                  var label=new Label {Text="●  Пользователь управляет вашим ПК\n      Win + Esc — прекратить управление",ForeColor=Color.White,Font=new Font("Segoe UI",10.5f),AutoSize=false,Bounds=new Rectangle(12,10,322,54)};
+                  var stop=new Button{Text="Стоп",FlatStyle=FlatStyle.Flat,ForeColor=Color.White,BackColor=Color.FromArgb(170,45,65),Bounds=new Rectangle(344,14,82,44)};
+                  stop.Click += (_,_)=>Close(); Controls.Add(label);Controls.Add(stop);
+                  timer.Tick += (_,_)=> {
+                      if(Stopwatch.GetElapsedTime(last).TotalSeconds>8 || Stopwatch.GetElapsedTime(started).TotalMinutes>15 ||
+                         !Screen.AllScreens.Any(s=>s.Bounds==area)) Close();
+                  };
+              }
+              protected override bool ShowWithoutActivation => true;
+              protected override void OnShown(EventArgs e) {
+                  base.OnShown(e);
+                  // No session without a working local emergency shortcut.
+                  if(!RegisterHotKey(Handle,HOTKEY,0x4008,0x1B)){Close();return;}
+                  // Best effort: local indicator remains visible even if exclusion is unsupported.
+                  SetWindowDisplayAffinity(Handle,0x11);
+                  ready=true; timer.Start();
+                  Console.WriteLine("READY"); Console.Out.Flush();
+                  _=Task.Run(ReadCommands);
+              }
+              private async Task ReadCommands() {
+                  try {
+                      string? line;
+                      while((line=await Console.In.ReadLineAsync())!=null) {
+                          if(line.Length>512) break;
+                          using var doc=JsonDocument.Parse(line);
+                          var command=doc.RootElement.Clone();
+                          if(IsDisposed || !IsHandleCreated) break;
+                          BeginInvoke((Action)(()=>Apply(command)));
+                      }
+                  } catch { }
+                  try {if(!IsDisposed) BeginInvoke((Action)Close);}catch{}
+              }
+              private static double Number(JsonElement d,string name,double min,double max) {
+                  double n=d.GetProperty(name).GetDouble();
+                  if(!double.IsFinite(n)||n<min||n>max)throw new InvalidOperationException();
+                  return n;
+              }
+              private void Apply(JsonElement d) {
+                  if(!ready||ending)return;
+                  try {
+                      var type=d.GetProperty("type").GetString();
+                      if(type=="stop"){Close();return;}
+                      if(type=="ping"){last=Stopwatch.GetTimestamp();return;}
+                      if(type=="release"){ReleaseAll();return;}
+                      // Inputs are accepted only inside the locally selected monitor.
+                      if(type=="move" || type=="button" || type=="wheel") {
+                          int x=area.Left+(int)Math.Round(Number(d,"x",0,1)*(area.Width-1));
+                          int y=area.Top+(int)Math.Round(Number(d,"y",0,1)*(area.Height-1));
+                          if(!SetCursorPos(x,y)){Close();return;}
+                          if(type=="button"){
+                              int b=(int)Number(d,"button",0,2);bool down=d.GetProperty("down").GetBoolean();
+                              uint flag=b==0?(down?2u:4u):b==1?(down?0x20u:0x40u):(down?8u:16u);
+                              if(down){if(!buttons.Add(b))return;}else{if(!buttons.Remove(b))return;}
+                              if(!Mouse(flag,0))Close();
+                          } else if(type=="wheel"){
+                              int delta=(int)Number(d,"delta",-5,5);
+                              if(delta!=0 && !Mouse(0x800,unchecked((uint)(delta*120))))Close();
+                          }
+                      } else if(type=="key"){
+                          ushort vk=(ushort)Number(d,"vk",8,222);
+                          if(!Allowed(vk))return;
+                          bool down=d.GetProperty("down").GetBoolean();
+                          if(down){if(!keys.Add(vk))return;} else {if(!keys.Remove(vk))return;}
+                          if(!Key(vk,!down))Close();
+                      }
+                  }catch{Close();}
+              }
+              private static bool Allowed(ushort v)=>v is 8 or 9 or 13 or 16 or 17 or 18 or 27 or 32 or 33 or 34 or 35 or 36 or 37 or 38 or 39 or 40 or 45 or 46
+                  || v>=48&&v<=57 || v>=65&&v<=90 || v>=112&&v<=123 || v is 186 or 187 or 188 or 189 or 190 or 191 or 192 or 219 or 220 or 221 or 222;
+              private void ReleaseAll(){
+                  foreach(var k in keys)Key(k,true);keys.Clear();
+                  foreach(var b in buttons)Mouse(b==0?4u:b==1?0x40u:16u,0);buttons.Clear();
+              }
+              protected override void WndProc(ref Message m){if(m.Msg==0x312&&m.WParam.ToInt32()==HOTKEY){Close();return;}base.WndProc(ref m);}
+              protected override void OnFormClosing(FormClosingEventArgs e){ending=true;ready=false;timer.Stop();ReleaseAll();UnregisterHotKey(Handle,HOTKEY);base.OnFormClosing(e);}
+              [StructLayout(LayoutKind.Sequential)] struct INPUT {public uint type;public UNION u;}
+              [StructLayout(LayoutKind.Explicit)] struct UNION {[FieldOffset(0)]public MI mouse;[FieldOffset(0)]public KI key;}
+              [StructLayout(LayoutKind.Sequential)] struct MI {public int x,y;public uint data,flags,time;public UIntPtr extra;}
+              [StructLayout(LayoutKind.Sequential)] struct KI {public ushort vk,scan;public uint flags,time;public UIntPtr extra;}
+              private static bool Key(ushort vk,bool up){
+                  uint flags=up?2u:0u;
+                  if(vk is >=33 and <=40 or 45 or 46)flags|=1u;
+                  return SendInput(1,new[]{new INPUT{type=1,u=new UNION{key=new KI{vk=vk,flags=flags}}}},Marshal.SizeOf<INPUT>())==1;
+              }
+              private static bool Mouse(uint flags,uint data)=>SendInput(1,new[]{new INPUT{type=0,u=new UNION{mouse=new MI{flags=flags,data=data}}}},Marshal.SizeOf<INPUT>())==1;
+              [DllImport("user32.dll",SetLastError=true)]static extern uint SendInput(uint count,INPUT[] inputs,int size);
+              [DllImport("user32.dll")]static extern bool SetCursorPos(int x,int y);
+              [DllImport("user32.dll",SetLastError=true)]static extern bool RegisterHotKey(IntPtr hwnd,int id,uint modifiers,uint vk);
+              [DllImport("user32.dll")]static extern bool UnregisterHotKey(IntPtr hwnd,int id);
+              [DllImport("user32.dll")]static extern bool SetWindowDisplayAffinity(IntPtr hwnd,uint affinity);
+          }
+          '@ | Set-Content -Encoding utf8 windows-client/controller/Program.cs
+          [IO.File]::WriteAllBytes("$PWD/windows-client/icon.png", [Convert]::FromBase64String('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'))
+      - name: Build local control component
+        working-directory: windows-client
+        shell: pwsh
+        run: |
+          dotnet publish controller/controller.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o controller-dist
+          if (!(Test-Path controller-dist/TSControl.exe)) { throw "Controller build failed" }
       - name: Build installer
         working-directory: windows-client
         shell: pwsh
@@ -2890,6 +3196,7 @@ jobs:
           npm version "1.0.$env:GITHUB_RUN_NUMBER" --no-git-tag-version
           npm install --no-audit --no-fund
           node --check main.cjs
+          node --check preload.cjs
           npm run dist
       - uses: actions/upload-artifact@v4
         with:
