@@ -2925,9 +2925,15 @@ jobs:
           test -s release/ts-messenger.apk
           test -s release/TS-Messenger-Setup.exe
           [ -n "$NOTES" ] || NOTES="Обновление Android и Windows"
+          # GITHUB_TOKEN cannot create tags pointing to a commit whose workflow
+          # files differ from the default branch. Publish from main only.
+          MAIN_SHA="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')"
+          if [ "$MAIN_SHA" != "$GITHUB_SHA" ]; then
+            echo "::error::main изменился во время сборки. Запустите сборку для последнего коммита."
+            exit 1
+          fi
           gh release create "v$VERSION_CODE" release/ts-messenger.apk release/TS-Messenger-Setup.exe \
             --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
             --title "TS Messenger 1.0.$VERSION_CODE" \
             --notes "$NOTES" \
             --latest
