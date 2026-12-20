@@ -171,6 +171,11 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                       <intent-filter>
+                          <action android:name="android.intent.action.SEND"/>
+                          <category android:name="android.intent.category.DEFAULT"/>
+                          <data android:mimeType="text/plain"/>
+                      </intent-filter>
+                      <intent-filter>
                           <action android:name="android.intent.action.VIEW" />
                           <category android:name="android.intent.category.DEFAULT" />
                           <category android:name="android.intent.category.BROWSABLE" />
@@ -542,6 +547,7 @@ jobs:
                   col.addView(btns, new LinearLayout.LayoutParams(-1, -2));
 
                   setContentView(root);
+                  if (i.getBooleanExtra("autoAnswer", false)) root.post(() -> answer(false));
                   root.setAlpha(0f);
                   root.animate().alpha(1f).setDuration(250).start();
               }
@@ -604,7 +610,6 @@ jobs:
               }
 
               private void answer(boolean withVideo) {
-                  Notifier.callEnd(this, call);
                   Intent i = new Intent(this, MainActivity.class)
                           .setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                           .putExtra("answer", call)
@@ -614,11 +619,12 @@ jobs:
                   KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
                   if (Build.VERSION.SDK_INT >= 26 && km != null && km.isKeyguardLocked()) {
                       km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
-                          @Override public void onDismissSucceeded() { startActivity(i); finish(); }
+                          @Override public void onDismissSucceeded() { if (!isFinishing()) { startActivity(i); Notifier.callEnd(CallActivity.this, call); finish(); } }
                           @Override public void onDismissCancelled() { }
                       });
                   } else {
                       startActivity(i);
+                      Notifier.callEnd(this, call);
                       finish();
                   }
               }
@@ -745,6 +751,7 @@ jobs:
                   }
               }
               private String pendingAnswer;
+              private String pendingShare;
               private boolean pendingAnswerVideo;
               private View loader;
 
@@ -814,6 +821,7 @@ jobs:
 
                   watchNetwork();
                   takeAnswer(getIntent());
+                  takeShare(getIntent());
                   ScreenService.host = this;
                   watchIme();
                   gate();
@@ -969,7 +977,7 @@ jobs:
 
               void startScreen(int w, int h, int fps) {
                   if (ScreenService.running) { emit(screenEv("started")); return; }
-                  screenReq = new int[]{Math.max(320, Math.min(1920, w)), Math.max(240, Math.min(1920, h)), Math.max(5, Math.min(30, fps))};
+                  screenReq = new int[]{Math.max(320, Math.min(2560, w)), Math.max(240, Math.min(1440, h)), Math.max(5, Math.min(60, fps))};
                   try {
                       MediaProjectionManager m = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
                       startActivityForResult(m.createScreenCaptureIntent(), REQ_SCREEN);
@@ -1014,7 +1022,8 @@ jobs:
                   Uri d = i.getData();
                   int chat = i.getIntExtra("chat", 0);
                   if (i.getStringExtra("call") != null) showOverLock(true);
-                  if (takeAnswer(i) && pageReady) deliverAnswer();
+                  if (takeShare(i)) { if (pageReady) deliverShare(); return; }
+                  if (takeAnswer(i)) { if (pageReady) deliverAnswer(); return; }
                   if (!started) return;
                   if (d != null && "https".equals(d.getScheme()) && Net.HOST.equals(d.getHost())) {
                       web.loadUrl(d.toString());
@@ -1266,7 +1275,7 @@ jobs:
                   if (Updater.waitingPermission && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
                       Updater.install(this, this::onUpdateEvent);
                   }
-                  if (pageReady) { emit("resume", "x", "1"); emit("notif", "state", notifState()); }
+                  if (pageReady) { deliverAnswer(); deliverShare(); emit("resume", "x", "1"); emit("notif", "state", notifState()); }
               }
 
               @Override
@@ -1542,11 +1551,32 @@ jobs:
                   return true;
               }
 
+              private boolean takeShare(Intent i) {
+                  if (i == null || !Intent.ACTION_SEND.equals(i.getAction()) || !"text/plain".equals(i.getType())) return false;
+                  CharSequence t = i.getCharSequenceExtra(Intent.EXTRA_TEXT);
+                  if (t == null || t.length() == 0) return false;
+                  pendingShare = t.subSequence(0, Math.min(4000, t.length())).toString();
+                  i.removeExtra(Intent.EXTRA_TEXT);
+                  return true;
+              }
+              private void deliverShare() {
+                  runOnUiThread(() -> {
+                      final String t = pendingShare;
+                      if (!pageReady || t == null || web == null) return;
+                      web.evaluateJavascript("window.TSAppShare&&TSAppShare(" + JSONObject.quote(t) + ")", result -> {
+                          if ("true".equals(result) && t.equals(pendingShare)) pendingShare = null;
+                      });
+                  });
+              }
               private void deliverAnswer() {
-                  if (pendingAnswer == null) return;
-                  String js = "window.TSAppAnswer&&TSAppAnswer('" + pendingAnswer + "'," + pendingAnswerVideo + ")";
-                  pendingAnswer = null;
-                  runOnUiThread(() -> web.evaluateJavascript(js, null));
+                  runOnUiThread(() -> {
+                      final String a = pendingAnswer;
+                      if (!pageReady || a == null || web == null) return;
+                      String js = "window.TSAppAnswer&&TSAppAnswer('" + a + "'," + pendingAnswerVideo + ")";
+                      web.evaluateJavascript(js, result -> {
+                          if ("true".equals(result) && a.equals(pendingAnswer)) pendingAnswer = null;
+                      });
+                  });
               }
 
               void openFullScreenSettings() {
@@ -1563,6 +1593,7 @@ jobs:
                   pageReady = true;
                   runOnUiThread(this::hideLoader);
                   deliverAnswer();
+                  deliverShare();
                   Prefs.setLoggedIn(this, true);
                   Prefs.setEnabled(this, notifPref);
                   PushService.kick(this);
@@ -1701,6 +1732,18 @@ jobs:
                   String title; boolean group; long lastId; final List<Line> lines = new ArrayList<>();
               }
               private static final Map<Integer, ChatN> chats = new HashMap<>();
+              private static final java.util.LinkedHashSet<Long> recent = new java.util.LinkedHashSet<>();
+              private static final java.util.Set<String> ringing = new java.util.HashSet<>();
+              static synchronized void reconcileCalls(Context c, org.json.JSONArray calls, boolean front) {
+                  java.util.Set<String> active = new java.util.HashSet<>();
+                  for(int i=0;i<calls.length();i++) {
+                      JSONObject n=calls.optJSONObject(i);
+                      if(n==null) continue;
+                      String id=n.optString("call"); active.add(id);
+                      if(!front && !ringing.contains(id)) call(c,n);
+                  }
+                  for(String id:new java.util.ArrayList<>(ringing)) if(!id.startsWith("test") && !active.contains(id)) callEnd(c,id);
+              }
 
               static NotificationManager nm(Context c) {
                   return (NotificationManager) c.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -1774,11 +1817,15 @@ jobs:
                   cn.title = n.optString("title", "Сообщение");
                   cn.group = n.optBoolean("group");
                   long id = n.optLong("id");
-                  if (id > 0 && id <= cn.lastId) return;
+                  if (id > 0 && !n.optBoolean("test")) {
+                      if (!recent.add(id)) return;
+                      while(recent.size()>1024) recent.remove(recent.iterator().next());
+                  }
                   cn.lastId = Math.max(cn.lastId, id);
                   String text = Prefs.showText(c) ? n.optString("text", "") : "Новое сообщение";
                   String sender = n.optString("sender", "");
                   cn.lines.add(new Line(id, sender.isEmpty() ? cn.title : sender, text, n.optLong("ts", System.currentTimeMillis() / 1000) * 1000));
+                  cn.lines.sort((a,b) -> Long.compare(a.ts,b.ts));
                   while (cn.lines.size() > 8) cn.lines.remove(0);
                   post(c, chat, cn, true);
               }
@@ -1895,7 +1942,7 @@ jobs:
                   JSONObject n = new JSONObject();
                   try {
                       n.put("chat", chat > 0 ? chat : 0).put("title", title).put("text", body)
-                              .put("id", System.currentTimeMillis()).put("ts", System.currentTimeMillis() / 1000);
+                              .put("id", 0).put("ts", System.currentTimeMillis() / 1000);
                   } catch (Exception ignored) { }
                   if (chat > 0) { message(c, n); return; }
                   Notification.Builder b = builder(c, CH_MSG).setContentTitle(title).setContentText(body)
@@ -1905,9 +1952,10 @@ jobs:
 
               static int callId(String call) { return 900000 + (call.hashCode() & 0xffff); }
 
-              static void call(Context c, JSONObject n) {
+              static synchronized void call(Context c, JSONObject n) {
                   if (!Prefs.enabled(c)) return;
                   String call = n.optString("call");
+                  if (call.isEmpty() || !ringing.add(call)) return;
                   int chat = n.optInt("chat");
                   boolean video = n.optBoolean("video");
                   String who = n.optString("title", "Звонок");
@@ -1918,8 +1966,7 @@ jobs:
                           .putExtra("call", call).putExtra("chat", chat).putExtra("video", video)
                           .putExtra("title", who).putExtra("sub", sub);
                   PendingIntent open = PendingIntent.getActivity(c, callId(call), ci, piFlags(false));
-                  Intent ai = new Intent(c, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                          .putExtra("answer", call).putExtra("chat", chat);
+                  Intent ai = new Intent(ci).putExtra("autoAnswer", true);
                   PendingIntent answer = PendingIntent.getActivity(c, callId(call) + 1, ai, piFlags(false));
                   Intent dec = new Intent(c, ActionReceiver.class).setAction("ts.decline").putExtra("call", call);
                   PendingIntent decline = PendingIntent.getBroadcast(c, callId(call), dec, piFlags(false));
@@ -1944,7 +1991,8 @@ jobs:
                   nm(c).notify(callId(call), nt);
               }
 
-              static void callEnd(Context c, String call) {
+              static synchronized void callEnd(Context c, String call) {
+                  ringing.remove(call);
                   if (call != null && !call.isEmpty()) nm(c).cancel(callId(call));
                   CallActivity.closeIf(call);
               }
@@ -2046,6 +2094,44 @@ jobs:
               private long backoff = 2000;
               private boolean stopped;
               private volatile int gen;
+              private boolean syncing;
+              private int callRevision;
+              private void sync() {
+                  if(stopped || syncing || !shouldRun(this)) return;
+                  final String cookie=Net.cookie();
+                  if(cookie==null) return;
+                  final int revision=callRevision;
+                  final android.content.SharedPreferences pref=getSharedPreferences("push_sync",MODE_PRIVATE);
+                  final long cursor=pref.getLong("cursor",-1);
+                  final long uid=pref.getLong("uid",0);
+                  syncing=true;
+                  new Thread(()->{
+                      JSONObject data=null;
+                      try {
+                          Request req=new Request.Builder().url(Net.SITE+"/api/push/sync?uid="+uid+"&after="+cursor)
+                              .header("Cookie",cookie).header("User-Agent",Net.UA).header("X-Requested-With","ts").build();
+                          try(Response r=Net.http().newCall(req).execute()) {
+                              if(r.isSuccessful() && r.body()!=null) data=new JSONObject(r.body().string());
+                          }
+                      } catch(Exception ignored) {}
+                      final JSONObject result=data;
+                      h.post(()->{
+                          syncing=false;
+                          if(stopped || result==null || !cookie.equals(Net.cookie()) || !shouldRun(this)) return;
+                          org.json.JSONArray messages=result.optJSONArray("messages");
+                          org.json.JSONArray calls=result.optJSONArray("calls");
+                          if(messages==null || calls==null || !result.has("cursor") || !result.has("uid")) return;
+                          boolean front=MainActivity.visible;
+                          for(int i=0;i<messages.length();i++) {
+                              JSONObject n=messages.optJSONObject(i);
+                              if(!front && n!=null) Notifier.message(this,n);
+                          }
+                          if(revision==callRevision) Notifier.reconcileCalls(this,calls,front);
+                          pref.edit().putLong("cursor",result.optLong("cursor")).putLong("uid",result.optLong("uid")).apply();
+                          if(messages.length()==100) h.postDelayed(this::sync,1000);
+                      });
+                  },"ts-push-sync").start();
+              }
               private ConnectivityManager.NetworkCallback netCb;
 
               static boolean shouldRun(Context c) {
@@ -2089,6 +2175,7 @@ jobs:
                   };
                   try { cm.registerDefaultNetworkCallback(netCb); } catch (Exception ignored) { }
                   connect();
+                  sync();
                   h.postDelayed(ping, 25000);
               }
 
@@ -2102,6 +2189,7 @@ jobs:
               private final Runnable ping = new Runnable() {
                   @Override public void run() {
                       if (ws != null) ws.send("{\"t\":\"ping\"}");
+                      sync();
                       h.postDelayed(this, 25000);
                   }
               };
@@ -2136,7 +2224,7 @@ jobs:
                           .build();
                   final int my = ++gen;
                   ws = Net.http().newWebSocket(r, new WebSocketListener() {
-                      @Override public void onOpen(WebSocket s, Response resp) { h.post(() -> { if (my == gen && !stopped) { backoff = 2000; connected = true; } }); }
+                      @Override public void onOpen(WebSocket s, Response resp) { h.post(() -> { if (my == gen && !stopped) { backoff = 2000; connected = true; sync(); } }); }
 
                       @Override public void onMessage(WebSocket s, String text) {
                           h.post(() -> {
@@ -2183,9 +2271,11 @@ jobs:
                           Notifier.readThrough(this, d.optInt("chat"), d.optLong("id"));
                           break;
                       case "call":
+                          callRevision++;
                           if (!front) Notifier.call(this, d);
                           break;
                       case "call_end":
+                          callRevision++;
                           Notifier.callEnd(this, d.optString("call"));
                           break;
                       default:
@@ -2283,7 +2373,7 @@ jobs:
                       MediaProjectionManager m = (MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
                       mp = m.getMediaProjection(i.getIntExtra("code", Activity.RESULT_CANCELED), data);
                       if (mp == null) throw new IllegalStateException("no projection");
-                      fps = Math.max(5, Math.min(30, i.getIntExtra("fps", 15)));
+                      fps = Math.max(5, Math.min(60, i.getIntExtra("fps", 15)));
                       th = new HandlerThread("ts-screen");
                       th.start();
                       Handler hd = new Handler(th.getLooper());
@@ -2330,7 +2420,7 @@ jobs:
                       buf.copyPixelsFromBuffer(bb);
                       Bitmap src = bw == img.getWidth() ? buf : Bitmap.createBitmap(buf, 0, 0, img.getWidth(), img.getHeight());
                       ByteArrayOutputStream out = new ByteArrayOutputStream(96 * 1024);
-                      src.compress(Bitmap.CompressFormat.JPEG, 72, out);
+                      src.compress(Bitmap.CompressFormat.JPEG, 94, out);
                       if (src != buf) src.recycle();
                       synchronized (LOCK) {
                           frame = out.toByteArray();
