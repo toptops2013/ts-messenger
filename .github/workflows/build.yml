@@ -2836,14 +2836,48 @@ jobs:
           const emit=data=>{if(win&&!win.isDestroyed()&&trusted(win.webContents.getURL()))win.webContents.send("ts:event",data)};
           const focus=()=>{if(win&&!win.isDestroyed()){if(win.isMinimized())win.restore();win.show();win.focus()}};
           const text=(v,n)=>typeof v==="string"?v.replace(/[\u0000-\u001f\u007f]/g," ").slice(0,n):"";
+          let updater,checking,updateState={status:"idle"},sourceType="screen";
+          function updateStatus(status,extra={}){
+           updateState={status,...extra};emit({type:"update-state",...updateState});
+          }
+          function initUpdates(){
+           if(!app.isPackaged)return;
+           updater=require("electron-updater").autoUpdater;
+           updater.autoDownload=true;
+           updater.autoInstallOnAppQuit=true;
+           updater.allowDowngrade=false;
+           updater.disableDifferentialDownload=true;
+           updater.on("update-available",i=>updateStatus("downloading",{version:i.version}));
+           updater.on("download-progress",p=>updateStatus("downloading",{percent:Math.floor(p.percent)}));
+           updater.on("update-not-available",()=>updateStatus("current"));
+           updater.on("update-downloaded",i=>updateStatus("ready",{version:i.version}));
+           updater.on("error",()=>updateStatus("error",{error:"Не удалось обновить приложение. Повторим позже."}));
+           setTimeout(updates,8000);setInterval(updates,4*60*60*1000);
+          }
           async function updates(){
-           try{
-            const r=await net.fetch("https://api.github.com/repos/toptops2013/ts-messenger/releases/latest",{headers:{"Accept":"application/vnd.github+json"}});
-            if(!r.ok)throw Error("HTTP "+r.status);
-            const next=await r.json(),tag=typeof next.tag_name==="string"&&/^v([0-9]+)$/.exec(next.tag_name);
-            if(!tag||next.draft||next.prerelease||!next.assets?.some(a=>a.name==="TS-Messenger-Setup.exe"))throw Error("No combined release");
-            return {version:app.getVersion(),next:Number(tag[1])>Number(app.getVersion().split(".").at(-1))?next.tag_name:null};
-           }catch{return {error:"Не удалось проверить обновление. Проверьте доступ к GitHub."}}
+           if(!updater)return {error:"Обновления доступны в установленном приложении"};
+           if(["downloading","ready"].includes(updateState.status))return updateState;
+           if(!checking){
+            updateStatus("checking");
+            checking=updater.checkForUpdates().then(r=>{r?.downloadPromise?.catch(()=>{});return updateState})
+             .catch(()=>{updateStatus("error",{error:"Ошибка проверки обновления"});return updateState})
+             .finally(()=>{checking=null});
+           }
+           return checking;
+          }
+          async function chooseSource(type){
+           const list=await desktopCapturer.getSources({types:[type],thumbnailSize:{width:0,height:0}});
+           if(!list.length){await dialog.showMessageBox(win,{message:"Нет доступных источников. Откройте окно игры или приложения."});return null}
+           for(let page=0;;){
+            const items=list.slice(page,page+5);
+            const buttons=items.map((item,i)=>type==="screen"?"Экран "+(page+i+1):text(item.name,70).replace(/&/g,"&&")||"Окно "+(page+i+1));
+            const more=list.length>5;if(more)buttons.push("Другие источники…");
+            const cancel=buttons.length;buttons.push("Отмена");
+            const {response}=await dialog.showMessageBox(win,{type:"question",title:"TS Messenger",message:type==="screen"?"Какой экран показать?":"Какое окно или игру показать?",detail:type==="screen"?"Управление выдаётся отдельно.":"Будет видно только выбранное окно. Управление ПК отключено.",buttons,defaultId:cancel,cancelId:cancel,noLink:true});
+            if(response<0||response===cancel)return null;
+            if(response<items.length)return items[response];
+            page=page+5>=list.length?0:page+5;
+           }
           }
           function closeNotice(tag){const n=notices.get(tag);if(n){notices.delete(tag);n.close()}}
           function notice(data){
@@ -2884,7 +2918,7 @@ jobs:
            return null;
           }
           async function requestControl(req){
-           if(!capture||!capture.displayId||active||consenting||!req||typeof req!=="object")return {ok:false,reason:"Управление сейчас недоступно"};
+           if(!capture||capture.type!=="screen"||!capture.displayId||active||consenting||!req||typeof req!=="object")return {ok:false,reason:"Управление сейчас недоступно"};
            const selected=capture,generation=consentGeneration,who=text(req.name,70).trim()||"Участник звонка";
            consenting=true;
            try{
@@ -2915,9 +2949,15 @@ jobs:
           }
           function registerIPC(){
            const handle=(name,fn)=>ipcMain.handle(name,(e,...args)=>valid(e)?fn(...args):null);
-           handle("ts:info",()=>({platform:"windows",version:app.getVersion(),remoteControl:true,notifications:Notification.isSupported()}));
+           handle("ts:info",()=>({updateState,sourceType:capture?.type,platform:"windows",version:app.getVersion(),remoteControl:true,notifications:Notification.isSupported()}));
            handle("ts:update",updates);
-           handle("ts:open-update",tag=>{if(typeof tag==="string"&&/^v[0-9]{1,12}$/.test(tag))external(RELEASES+"/tag/"+tag)});
+           handle("ts:source",type=>{sourceType=type==="window"?"window":"screen";return true});
+           handle("ts:restart-update",async()=>{
+            if(!updater||updateState.status!=="ready"||capture||active||consenting)return false;
+            const r=await dialog.showMessageBox(win,{message:"Перезапустить TS Messenger для обновления?",buttons:["Позже","Перезапустить"],cancelId:0,defaultId:0});
+            if(r.response!==1||capture||active||consenting)return false;
+            quitting=true;updater.quitAndInstall(false,true);return true;
+           });
            handle("ts:notify",notice);
            handle("ts:clear-call",id=>closeNotice("call:"+text(id,40)));
            handle("ts:capture-ended",()=>endCapture("Демонстрация остановлена"));
@@ -2927,7 +2967,8 @@ jobs:
             if(!valid(e)||!active?.ready||active.id!==id||!capture)return;
             const c=cleanCommand(data);if(!c){stopControl("Получены недопустимые команды");return}
             const now=Date.now();if(now-active.stamp>=1000){active.rate=0;active.stamp=now}
-            if(++active.rate>110){stopControl("Превышен лимит команд");return}
+            if(++active.rate>110&&c.type==="move")return;
+            if(active.rate>240){stopControl("Превышен лимит команд");return}
             try{if(!active.child.stdin.write(JSON.stringify(c)+"\n"))stopControl("Перегрузка канала управления")}catch{stopControl("Компонент управления недоступен")}
            });
           }
@@ -2942,13 +2983,11 @@ jobs:
             try{
              if(!win||req.frame!==win.webContents.mainFrame||!trusted(req.securityOrigin)||!req.userGesture||!req.videoRequested)return cb({});
              endCapture("Выбран другой экран");
-             const screens=await desktopCapturer.getSources({types:["screen"],thumbnailSize:{width:0,height:0}});
-             if(!screens.length)return cb({});
-             const choices=screens.slice(0,8);
-             const answer=await dialog.showMessageBox(win,{type:"question",title:"Демонстрация экрана",message:"Какой экран показать в звонке?",detail:"Собеседникам будет видно содержимое выбранного экрана. Управление выдаётся отдельно.",buttons:[...choices.map((s,i)=>"Экран "+(i+1)),"Отмена"],defaultId:choices.length,cancelId:choices.length});
-             if(answer.response>=choices.length||!trusted(win.webContents.getURL()))return cb({});
-             capture={displayId:String(choices[answer.response].display_id)};
-             cb({video:choices[answer.response]});
+             const type=sourceType;sourceType="screen";
+             const item=await chooseSource(type);
+             if(!item||!win||req.frame!==win.webContents.mainFrame||!trusted(win.webContents.getURL()))return cb({});
+             capture={type,displayId:type==="screen"?String(item.display_id||""):""};
+             cb({video:item});
             }catch{endCapture();cb({})}
            });
            win=new BrowserWindow({width:1200,height:850,minWidth:375,minHeight:550,title:"TS Messenger",icon:ICON,backgroundColor:"#101018",autoHideMenuBar:true,
@@ -2960,7 +2999,12 @@ jobs:
            win.webContents.on("did-start-navigation",(_e,_url,inPlace,main)=>{if(main&&!inPlace)endCapture("Страница обновлена")});
            win.webContents.on("render-process-gone",()=>endCapture("Соединение с приложением потеряно"));
            win.webContents.on("will-attach-webview",e=>e.preventDefault());
-           win.on("close",e=>{endCapture("Окно приложения закрыто");if(!quitting){e.preventDefault();win.hide()}});
+           win.on("close",e=>{
+            if(quitting)return;
+            e.preventDefault();
+            if(capture){win.minimize();return}
+            win.hide();
+           });
            win.on("closed",()=>{win=null});
            tray=new Tray(ICON);tray.setToolTip("TS Messenger");
            tray.on("click",focus);
@@ -2971,7 +3015,7 @@ jobs:
            screen.on("display-metrics-changed",()=>endCapture("Параметры экрана изменились"));
            registerIPC();
            win.loadURL(SITE);
-           setTimeout(async()=>{const r=await updates();if(r.next)emit({type:"update-available",tag:r.next})},8000);
+           initUpdates();
           }
           if(!app.requestSingleInstanceLock())app.quit();
           else{
@@ -2986,7 +3030,8 @@ jobs:
           contextBridge.exposeInMainWorld("TSDesktop",Object.freeze({
            info:()=>ipcRenderer.invoke("ts:info"),
            checkUpdate:()=>ipcRenderer.invoke("ts:update"),
-           openUpdate:tag=>ipcRenderer.invoke("ts:open-update",tag),
+           restartUpdate:()=>ipcRenderer.invoke("ts:restart-update"),
+           setSource:type=>ipcRenderer.invoke("ts:source",type),
            notify:data=>ipcRenderer.invoke("ts:notify",data),
            clearCall:call=>ipcRenderer.invoke("ts:clear-call",call),
            captureEnded:()=>ipcRenderer.invoke("ts:capture-ended"),
@@ -3040,7 +3085,16 @@ jobs:
                     "TSControl.exe"
                   ]
                 }
+              ],
+              "publish": [
+                {
+                  "provider": "generic",
+                  "url": "https://github.com/toptops2013/ts-messenger/releases/latest/download/"
+                }
               ]
+            },
+            "dependencies": {
+              "electron-updater": "6.6.2"
             }
           }
           '@ | Set-Content -Encoding utf8 windows-client/package.json
@@ -3198,10 +3252,16 @@ jobs:
           node --check main.cjs
           node --check preload.cjs
           npm run dist
+          if (!(Test-Path dist/latest.yml)) {
+            node -e "const fs=require('fs'),name='TS-Messenger-Setup.exe',buf=fs.readFileSync('dist/'+name),sha512=require('crypto').createHash('sha512').update(buf).digest('base64'); fs.writeFileSync('dist/latest.yml',JSON.stringify({version:require('./package.json').version,files:[{url:name,sha512,size:buf.length}],path:name,sha512,releaseDate:new Date().toISOString()}))"
+          }
+          if (!(Test-Path dist/win-unpacked/resources/app-update.yml)) { throw "Missing Windows update configuration" }
       - uses: actions/upload-artifact@v4
         with:
           name: TS-Messenger-Windows
-          path: windows-client/dist/TS-Messenger-Setup.exe
+          path: |
+            windows-client/dist/TS-Messenger-Setup.exe
+            windows-client/dist/latest.yml
           if-no-files-found: error
 
 
@@ -3231,6 +3291,7 @@ jobs:
           set -euo pipefail
           test -s release/ts-messenger.apk
           test -s release/TS-Messenger-Setup.exe
+          test -s release/latest.yml
           [ -n "$NOTES" ] || NOTES="Обновление Android и Windows"
           # GITHUB_TOKEN cannot create tags pointing to a commit whose workflow
           # files differ from the default branch. Publish from main only.
@@ -3239,7 +3300,7 @@ jobs:
             echo "::error::main изменился во время сборки. Запустите сборку для последнего коммита."
             exit 1
           fi
-          gh release create "v$VERSION_CODE" release/ts-messenger.apk release/TS-Messenger-Setup.exe \
+          gh release create "v$VERSION_CODE" release/ts-messenger.apk release/TS-Messenger-Setup.exe release/latest.yml \
             --repo "$GITHUB_REPOSITORY" \
             --title "TS Messenger 1.0.$VERSION_CODE" \
             --notes "$NOTES" \
