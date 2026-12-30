@@ -2095,10 +2095,24 @@ jobs:
               private long backoff = 2000;
               private boolean stopped;
               private volatile int gen;
-              private boolean syncing;
+              private boolean syncing, syncAgain;
+              private long lastReceive;
+              private String route="";
+              private final Runnable changeRoute=()->{
+                  if(stopped)return;
+                  backoff=1500;
+                  Net.http().connectionPool().evictAll();
+                  reconnect();
+                  sync();
+              };
+              private void routeChanged(){
+                  h.removeCallbacks(changeRoute);
+                  h.postDelayed(changeRoute,650);
+              }
               private int callRevision;
               private void sync() {
-                  if(stopped || syncing || !shouldRun(this)) return;
+                  if(stopped || !shouldRun(this)) return;
+                  if(syncing){syncAgain=true;return;}
                   final String cookie=Net.cookie();
                   if(cookie==null) return;
                   final int revision=callRevision;
@@ -2111,13 +2125,14 @@ jobs:
                       try {
                           Request req=new Request.Builder().url(Net.SITE+"/api/push/sync?uid="+uid+"&after="+cursor)
                               .header("Cookie",cookie).header("User-Agent",Net.UA).header("X-Requested-With","ts").build();
-                          try(Response r=Net.http().newCall(req).execute()) {
+                          try(Response r=Net.http().newBuilder().callTimeout(12,java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute()) {
                               if(r.isSuccessful() && r.body()!=null) data=new JSONObject(r.body().string());
                           }
                       } catch(Exception ignored) {}
                       final JSONObject result=data;
                       h.post(()->{
                           syncing=false;
+                          if(syncAgain){syncAgain=false;h.postDelayed(this::sync,300);}
                           if(stopped || result==null || !cookie.equals(Net.cookie()) || !shouldRun(this)) return;
                           org.json.JSONArray messages=result.optJSONArray("messages");
                           org.json.JSONArray calls=result.optJSONArray("calls");
@@ -2172,12 +2187,17 @@ jobs:
                   running = true;
                   ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
                   netCb = new ConnectivityManager.NetworkCallback() {
-                      @Override public void onAvailable(Network n) { h.post(() -> { backoff = 2000; reconnect(); }); }
+                      @Override public void onAvailable(Network n) { h.post(PushService.this::routeChanged); }
+                      @Override public void onLost(Network n) { h.post(PushService.this::routeChanged); }
+                      @Override public void onCapabilitiesChanged(Network n, android.net.NetworkCapabilities c) {
+                          String key=n.toString()+":"+c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)+":"+c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                          h.post(()->{if(!route.equals(key)){route=key;routeChanged();}});
+                      }
                   };
                   try { cm.registerDefaultNetworkCallback(netCb); } catch (Exception ignored) { }
                   connect();
                   sync();
-                  h.postDelayed(ping, 25000);
+                  h.postDelayed(ping, 15000);
               }
 
               @Override
@@ -2189,9 +2209,9 @@ jobs:
 
               private final Runnable ping = new Runnable() {
                   @Override public void run() {
-                      if (ws != null) ws.send("{\"t\":\"ping\"}");
+                      if (ws != null && connected && (android.os.SystemClock.elapsedRealtime()-lastReceive>33000 || !ws.send("{\"t\":\"ping\"}"))) reconnect();
                       sync();
-                      h.postDelayed(this, 25000);
+                      h.postDelayed(this, 15000);
                   }
               };
 
@@ -2210,7 +2230,7 @@ jobs:
                   if (stopped) return;
                   h.removeCallbacks(retry);
                   h.postDelayed(retry, backoff);
-                  backoff = Math.min(backoff * 2, 60000);
+                  backoff = Math.min(backoff * 2, 15000);
               }
 
               private void connect() {
@@ -2225,11 +2245,12 @@ jobs:
                           .build();
                   final int my = ++gen;
                   ws = Net.http().newWebSocket(r, new WebSocketListener() {
-                      @Override public void onOpen(WebSocket s, Response resp) { h.post(() -> { if (my == gen && !stopped) { backoff = 2000; connected = true; sync(); } }); }
+                      @Override public void onOpen(WebSocket s, Response resp) { h.post(() -> { if (my == gen && !stopped) { backoff = 2000; connected = true; lastReceive=android.os.SystemClock.elapsedRealtime(); sync(); } }); }
 
                       @Override public void onMessage(WebSocket s, String text) {
                           h.post(() -> {
                               if (my != gen || stopped || !shouldRun(PushService.this)) return;
+                              lastReceive=android.os.SystemClock.elapsedRealtime();
                               try { handle(new JSONObject(text)); } catch (Exception ignored) { }
                           });
                       }
@@ -2246,7 +2267,7 @@ jobs:
               }
 
               private void dropped(int my, int code) {
-                  if (my != gen) return;
+                  if (my != gen || stopped) return;
                   connected = false;
                   ws = null;
                   if (code == 4001) {
@@ -2992,6 +3013,9 @@ jobs:
            });
            win=new BrowserWindow({width:1200,height:850,minWidth:375,minHeight:550,title:"TS Messenger",icon:ICON,backgroundColor:"#101018",autoHideMenuBar:true,
             webPreferences:{session:ses,preload:path.join(__dirname,"preload.cjs"),backgroundThrottling:false,nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,allowRunningInsecureContent:false,webviewTag:false,spellcheck:true}});
+           win.webContents.setBackgroundThrottling(false);
+           win.on("minimize",()=>{if(capture){win.webContents.setBackgroundThrottling(false);emit({type:"capture-background"})}});
+           win.on("restore",()=>{if(capture)emit({type:"capture-restored"})});
            win.setMenu(null);win.setMenuBarVisibility(false);
            win.webContents.setWindowOpenHandler(({url})=>{external(url);return {action:"deny"}});
            win.webContents.on("will-navigate",(e,url)=>{endCapture("Навигация");if(!trusted(url)){e.preventDefault();external(url)}});
@@ -3012,10 +3036,16 @@ jobs:
            powerMonitor.on("lock-screen",()=>endCapture("Экран заблокирован"));
            powerMonitor.on("suspend",()=>endCapture("ПК приостановлен"));
            screen.on("display-removed",()=>endCapture("Экран отключён"));
-           screen.on("display-metrics-changed",()=>endCapture("Параметры экрана изменились"));
+           screen.on("display-metrics-changed",(_e,d,metrics)=>{
+            if(capture?.displayId===String(d.id)&&metrics.some(m=>["bounds","scaleFactor","rotation"].includes(m)))endCapture("Изменились размеры экрана");
+           });
            registerIPC();
            win.loadURL(SITE);
            initUpdates();
+          }
+          if(app.commandLine){
+           app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
+           app.commandLine.appendSwitch("disable-renderer-backgrounding");
           }
           if(!app.requestSingleInstanceLock())app.quit();
           else{
@@ -3206,7 +3236,7 @@ jobs:
                           ushort vk=(ushort)Number(d,"vk",8,222);
                           if(!Allowed(vk))return;
                           bool down=d.GetProperty("down").GetBoolean();
-                          if(down){if(!keys.Add(vk))return;} else {if(!keys.Remove(vk))return;}
+                          if(down){if(!keys.Add(vk) && (vk==16 || vk==17 || vk==18))return;} else {if(!keys.Remove(vk))return;}
                           if(!Key(vk,!down))Close();
                       }
                   }catch{Close();}
