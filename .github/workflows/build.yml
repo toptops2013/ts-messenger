@@ -343,14 +343,14 @@ jobs:
 
               @JavascriptInterface
               public void notify(String json) {
-                  if (!ok() || PushService.connected || MainActivity.visible || !Prefs.enabled(a)) return;
+                  if (!ok() || MainActivity.visible || !Prefs.enabled(a)) return;
                   try {
                       JSONObject o = new JSONObject(json);
                       if (o.optLong("id") > 0 && o.optInt("chat") > 0) {
                           Notifier.message(a, new JSONObject().put("chat", o.optInt("chat")).put("id", o.optLong("id"))
                                   .put("title", o.optString("title", "TS Messenger")).put("text", o.optString("body", ""))
                                   .put("ts", System.currentTimeMillis() / 1000));
-                      } else Notifier.simple(a, o.optString("title", "TS Messenger"), o.optString("body", ""), o.optInt("chat"));
+                      } else if (!PushService.connected) Notifier.simple(a, o.optString("title", "TS Messenger"), o.optString("body", ""), o.optInt("chat"));
                   } catch (Exception ignored) { }
               }
 
@@ -378,7 +378,7 @@ jobs:
 
               @JavascriptInterface public void testNotify(String kind) { if (ok()) ui(() -> a.testNotify(kind)); }
 
-              @JavascriptInterface public void pageReady(boolean notifPref) { if (ok()) a.onPageReady(notifPref); }
+              @JavascriptInterface public void pageReady(boolean notifPref) { if (ok()) ui(() -> { if (ok() && !a.isDestroyed()) a.onPageReady(notifPref); }); }
 
               @JavascriptInterface public void sessionChanged() { if (ok()) a.sessionChanged(); }
 
@@ -736,7 +736,7 @@ jobs:
               static volatile boolean visible;
 
               private static final int REQ_FILE = 1, REQ_MEDIA = 2, REQ_NOTIF = 3, REQ_STORAGE = 4, REQ_ALL_MEDIA = 5, REQ_SCREEN = 6;
-              private boolean started, gateDone;
+              private boolean started, resumed, checkingUpdate;
               private TextView loaderTitle, loaderText;
               private LinearLayout updBox;
               private ProgressBar updBar;
@@ -825,17 +825,18 @@ jobs:
                   takeShare(getIntent());
                   ScreenService.host = this;
                   watchIme();
-                  gate();
+                  openSite();
               }
 
-              private void gate() {
-                  setLoader("TS Messenger", "Поиск обновлений…");
-                  root.postDelayed(() -> { if (!gateDone) { gateDone = true; openSite(); } }, 6000);
+              private void checkAfterLaunch() {
+                  if (!resumed || checkingUpdate || isFinishing() || isDestroyed() || inCall || ScreenService.running) return;
+                  long elapsed = System.currentTimeMillis() - Prefs.lastUpdateCheck(this);
+                  if (elapsed >= 0 && elapsed < 4L * 3600000L) return;
+                  checkingUpdate = true;
                   Updater.check(this, false, ev -> runOnUiThread(() -> {
-                      boolean found = "update".equals(ev.optString("t"));
-                      if (gateDone) { if (found) showUpdate(ev); return; }
-                      gateDone = true;
-                      if (found) showUpdate(ev); else openSite();
+                      checkingUpdate = false;
+                      if (!resumed || isFinishing() || isDestroyed() || inCall || ScreenService.running || web == null) return;
+                      if ("update".equals(ev.optString("t")) && (updBox == null || updBox.getVisibility() != View.VISIBLE)) showUpdate(ev);
                   }));
               }
 
@@ -848,12 +849,16 @@ jobs:
               }
 
               void manualUpdateCheck() {
+                  if (checkingUpdate) { Toast.makeText(this, "Проверка уже идёт", Toast.LENGTH_SHORT).show(); return; }
                   if (loader == null) showLoader();
                   setLoader("TS Messenger", "Поиск обновлений…");
+                  checkingUpdate=true;
                   Updater.check(this, true, ev -> runOnUiThread(() -> {
+                      checkingUpdate=false;
+                      if (isFinishing() || isDestroyed()) return;
                       emit(ev);
                       if ("update".equals(ev.optString("t"))) { showUpdate(ev); return; }
-                      if (started && pageReady) hideLoader();
+                      if (started) hideLoader();
                       Toast.makeText(this, "no_update".equals(ev.optString("t")) ? "У вас последняя версия" : ev.optString("error", "Не удалось проверить"), Toast.LENGTH_SHORT).show();
                   }));
               }
@@ -927,7 +932,7 @@ jobs:
                   later.setOnClickListener(v -> {
                       updBox.setVisibility(View.GONE);
                       if (!started) openSite();
-                      else if (pageReady) hideLoader();
+                      else hideLoader();
                   });
               }
 
@@ -957,7 +962,7 @@ jobs:
                           a2.topMargin = dp(8);
                           updBox.addView(skip, a2);
                           retry.setOnClickListener(v -> { updBox.removeAllViews(); setLoader("Обновление", "Скачивание…"); Updater.install(this, this::onUpdateEvent); });
-                          skip.setOnClickListener(v -> { updBox.setVisibility(View.GONE); if (!started) openSite(); else if (pageReady) hideLoader(); });
+                          skip.setOnClickListener(v -> { updBox.setVisibility(View.GONE); if (!started) openSite(); else hideLoader(); });
                       }
                   });
               }
@@ -1076,6 +1081,7 @@ jobs:
                   public void onPageStarted(WebView v, String url, Bitmap fav) {
                       curUrl = url;
                       pageReady = false;
+                      visible = false;
                   }
 
                   @Override
@@ -1270,8 +1276,9 @@ jobs:
               @Override
               protected void onResume() {
                   super.onResume();
-                  visible = true;
-                  Notifier.clearMessages(this);
+                  resumed = true;
+                  visible = pageReady;
+                  root.postDelayed(this::checkAfterLaunch, 3500);
                   if (Prefs.loggedIn(this)) PushService.startIfNeeded(this);
                   if (Updater.waitingPermission && Build.VERSION.SDK_INT >= 26 && getPackageManager().canRequestPackageInstalls()) {
                       Updater.install(this, this::onUpdateEvent);
@@ -1282,7 +1289,7 @@ jobs:
               @Override
               protected void onPause() {
                   super.onPause();
-                  visible = false;
+                  resumed = visible = false;
                   CookieManager.getInstance().flush();
                   if (!inCall) showOverLock(false);
               }
@@ -1592,6 +1599,7 @@ jobs:
 
               void onPageReady(boolean notifPref) {
                   pageReady = true;
+                  visible = resumed;
                   runOnUiThread(this::hideLoader);
                   deliverAnswer();
                   deliverShare();
@@ -1813,22 +1821,29 @@ jobs:
                   if (!Prefs.enabled(c) || !enabled(c)) return;
                   int chat = n.optInt("chat");
                   if (chat <= 0) return;
+                  long id = n.optLong("id");
+                  if (id > 0 && !n.optBoolean("test") && recent.contains(id)) return;
                   ChatN cn = chats.get(chat);
                   if (cn == null) { cn = new ChatN(); chats.put(chat, cn); }
                   cn.title = n.optString("title", "Сообщение");
                   cn.group = n.optBoolean("group");
-                  long id = n.optLong("id");
-                  if (id > 0 && !n.optBoolean("test")) {
-                      if (!recent.add(id)) return;
-                      while(recent.size()>1024) recent.remove(recent.iterator().next());
-                  }
                   cn.lastId = Math.max(cn.lastId, id);
                   String text = Prefs.showText(c) ? n.optString("text", "") : "Новое сообщение";
                   String sender = n.optString("sender", "");
                   cn.lines.add(new Line(id, sender.isEmpty() ? cn.title : sender, text, n.optLong("ts", System.currentTimeMillis() / 1000) * 1000));
                   cn.lines.sort((a,b) -> Long.compare(a.ts,b.ts));
                   while (cn.lines.size() > 8) cn.lines.remove(0);
-                  post(c, chat, cn, true);
+                  try {
+                      post(c, chat, cn, true);
+                      if (id > 0 && !n.optBoolean("test")) {
+                          recent.add(id);
+                          while (recent.size()>1024) recent.remove(recent.iterator().next());
+                      }
+                  } catch (RuntimeException error) {
+                      cn.lines.removeIf(line -> line.id == id);
+                      if (cn.lines.isEmpty()) chats.remove(chat);
+                      throw error;
+                  }
               }
 
               @SuppressWarnings("deprecation")
@@ -2097,11 +2112,16 @@ jobs:
               private volatile int gen;
               private boolean syncing, syncAgain;
               private long lastReceive;
-              private String route="";
+              private String route="", socketCookie;
+              private okhttp3.OkHttpClient pushClient;
+              private okhttp3.OkHttpClient freshClient() {
+                  return Net.http().newBuilder().connectionPool(new okhttp3.ConnectionPool()).build();
+              }
               private final Runnable changeRoute=()->{
                   if(stopped)return;
                   backoff=1500;
-                  Net.http().connectionPool().evictAll();
+                  // Retire only push connections. Never close pooled TLS sockets on the UI thread.
+                  pushClient=freshClient();
                   reconnect();
                   sync();
               };
@@ -2116,6 +2136,7 @@ jobs:
                   final String cookie=Net.cookie();
                   if(cookie==null) return;
                   final int revision=callRevision;
+                  final okhttp3.OkHttpClient client=pushClient;
                   final android.content.SharedPreferences pref=getSharedPreferences("push_sync",MODE_PRIVATE);
                   final long cursor=pref.getLong("cursor",-1);
                   final long uid=pref.getLong("uid",0);
@@ -2125,7 +2146,7 @@ jobs:
                       try {
                           Request req=new Request.Builder().url(Net.SITE+"/api/push/sync?uid="+uid+"&after="+cursor)
                               .header("Cookie",cookie).header("User-Agent",Net.UA).header("X-Requested-With","ts").build();
-                          try(Response r=Net.http().newBuilder().callTimeout(12,java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute()) {
+                          try(Response r=client.newBuilder().callTimeout(12,java.util.concurrent.TimeUnit.SECONDS).build().newCall(req).execute()) {
                               if(r.isSuccessful() && r.body()!=null) data=new JSONObject(r.body().string());
                           }
                       } catch(Exception ignored) {}
@@ -2138,11 +2159,16 @@ jobs:
                           org.json.JSONArray calls=result.optJSONArray("calls");
                           if(messages==null || calls==null || !result.has("cursor") || !result.has("uid")) return;
                           boolean front=MainActivity.visible;
-                          for(int i=0;i<messages.length();i++) {
-                              JSONObject n=messages.optJSONObject(i);
-                              if(!front && n!=null) Notifier.message(this,n);
+                          try {
+                              for(int i=0;i<messages.length();i++) {
+                                  JSONObject n=messages.optJSONObject(i);
+                                  if(!front && n!=null) Notifier.message(this,n);
+                              }
+                              if(revision==callRevision) Notifier.reconcileCalls(this,calls,front);
+                          } catch (RuntimeException e) {
+                              android.util.Log.w("TS-Push","Notification unavailable, retrying on next sync",e);
+                              return;
                           }
-                          if(revision==callRevision) Notifier.reconcileCalls(this,calls,front);
                           pref.edit().putLong("cursor",result.optLong("cursor")).putLong("uid",result.optLong("uid")).apply();
                           if(messages.length()==100) h.postDelayed(this::sync,1000);
                       });
@@ -2178,20 +2204,33 @@ jobs:
               @Override
               public void onCreate() {
                   super.onCreate();
-                  Notifier.channels(this);
-                  if (Build.VERSION.SDK_INT >= 34) {
-                      startForeground(Notifier.ID_BG, Notifier.background(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
-                  } else {
-                      startForeground(Notifier.ID_BG, Notifier.background(this));
+                  try {
+                      Notifier.channels(this);
+                      if (Build.VERSION.SDK_INT >= 34) {
+                          startForeground(Notifier.ID_BG, Notifier.background(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_REMOTE_MESSAGING);
+                      } else {
+                          startForeground(Notifier.ID_BG, Notifier.background(this));
+                      }
+                  } catch (RuntimeException e) {
+                      android.util.Log.w("TS-Push","Foreground service unavailable",e);
+                      stopped=true;
+                      stopSelf();
+                      return;
                   }
+                  pushClient=freshClient();
                   running = true;
                   ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
                   netCb = new ConnectivityManager.NetworkCallback() {
-                      @Override public void onAvailable(Network n) { h.post(PushService.this::routeChanged); }
+                      @Override public void onAvailable(Network n) {
+                          h.post(()->{if(ws==null) routeChanged();});
+                      }
                       @Override public void onLost(Network n) { h.post(PushService.this::routeChanged); }
                       @Override public void onCapabilitiesChanged(Network n, android.net.NetworkCapabilities c) {
                           String key=n.toString()+":"+c.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)+":"+c.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-                          h.post(()->{if(!route.equals(key)){route=key;routeChanged();}});
+                          h.post(()->{
+                              if(!route.isEmpty() && !route.equals(key)) routeChanged();
+                              route=key;
+                          });
                       }
                   };
                   try { cm.registerDefaultNetworkCallback(netCb); } catch (Exception ignored) { }
@@ -2202,8 +2241,13 @@ jobs:
 
               @Override
               public int onStartCommand(Intent intent, int flags, int startId) {
-                  if (!shouldRun(this)) { stopSelf(); return START_NOT_STICKY; }
-                  if (intent != null && "reconnect".equals(intent.getAction())) { backoff = 2000; reconnect(); }
+                  if (stopped || !shouldRun(this)) { stopSelf(); return START_NOT_STICKY; }
+                  if (intent != null && "reconnect".equals(intent.getAction())) {
+                      if (ws==null || !java.util.Objects.equals(socketCookie,Net.cookie())) {
+                          backoff = 2000;
+                          reconnect();
+                      } else sync();
+                  }
                   return START_STICKY;
               }
 
@@ -2220,7 +2264,10 @@ jobs:
                   h.removeCallbacks(retry);
                   connected = false;
                   ++gen;
-                  if (ws != null) { ws.cancel(); ws = null; }
+                  final WebSocket old=ws;
+                  ws=null;
+                  socketCookie=null;
+                  if (old!=null) pushClient.dispatcher().executorService().execute(old::cancel);
                   connect();
               }
 
@@ -2236,7 +2283,10 @@ jobs:
               private void connect() {
                   if (stopped || ws != null) return;
                   String cookie = Net.cookie();
-                  if (cookie == null || !cookie.contains("msid=")) { Prefs.setLoggedIn(this, false); stopSelf(); return; }
+                  if (cookie == null || !cookie.contains("msid=")) {
+                      if (shouldRun(this) && backoff < 15000) { schedule(); return; }
+                      stopSelf(); return;
+                  }
                   String url = Net.SITE.replaceFirst("^http", "ws") + "/ws?push=1";
                   Request r = new Request.Builder().url(url)
                           .header("Cookie", cookie)
@@ -2244,7 +2294,8 @@ jobs:
                           .header("User-Agent", Net.UA)
                           .build();
                   final int my = ++gen;
-                  ws = Net.http().newWebSocket(r, new WebSocketListener() {
+                  socketCookie=cookie;
+                  ws = pushClient.newWebSocket(r, new WebSocketListener() {
                       @Override public void onOpen(WebSocket s, Response resp) { h.post(() -> { if (my == gen && !stopped) { backoff = 2000; connected = true; lastReceive=android.os.SystemClock.elapsedRealtime(); sync(); } }); }
 
                       @Override public void onMessage(WebSocket s, String text) {
@@ -2271,6 +2322,7 @@ jobs:
                   connected = false;
                   ws = null;
                   if (code == 4001) {
+                      if (!java.util.Objects.equals(socketCookie, Net.cookie())) { reconnect(); return; }
                       Prefs.setLoggedIn(this, false);
                       stopSelf();
                       return;
@@ -2312,6 +2364,7 @@ jobs:
                   ++gen;
                   h.removeCallbacksAndMessages(null);
                   if (ws != null) ws.close(1000, null);
+                  socketCookie=null;
                   try {
                       ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
                       if (netCb != null) cm.unregisterNetworkCallback(netCb);
@@ -2564,7 +2617,8 @@ jobs:
                                   .header("Accept", "application/vnd.github+json")
                                   .header("User-Agent", Net.UA)
                                   .build();
-                          try (Response resp = Net.http().newCall(r).execute()) {
+                          try (Response resp = Net.http().newBuilder()
+                                  .callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build().newCall(r).execute()) {
                               if (resp.code() == 404) throw new Exception("Релизов пока нет (или репозиторий закрытый)");
                               if (!resp.isSuccessful()) throw new Exception("GitHub ответил " + resp.code());
                               JSONObject j = new JSONObject(resp.body().string());
